@@ -53,6 +53,10 @@ import {
   acknowledgeStoredAlert,
 } from './alertStore';
 import { CloudSyncStatus } from '@/lib/firebase/types';
+import {
+  PlantConditionAssessment,
+  evaluatePlantCondition,
+} from './plantConditionAssessment';
 
 import {
   DEFAULT_CROP_PROFILE,
@@ -155,6 +159,7 @@ interface PlantIntelligenceContextType {
   activeAlerts: PlantAlert[];
   dismissAlert: (alertId: string) => void;
   acknowledgeAlert: (alertId: string) => void;
+  plantCondition: PlantConditionAssessment;
 }
 
 const PlantIntelligenceContext = createContext<PlantIntelligenceContextType | undefined>(undefined);
@@ -1148,6 +1153,29 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     return baseMilestones.sort((a, b) => b.timestamp - a.timestamp);
   }, [observations, reasoningHistory, whatChangedSummary, plantProfile, correlationSummary, alertSummary]);
 
+  // Real-Time Plant Condition Assessment (Camera Visual Evidence + ESP32 Telemetry)
+  const plantCondition = useMemo(() => {
+    return evaluatePlantCondition({
+      detection: latestDetection,
+      visualHealth: latestVisualHealth,
+      telemetry: latestReading,
+      esp32Mode: mode,
+      isTelemetryStale: isStale,
+      isCameraActive: cameraStatus === 'connected',
+      language,
+      userMode,
+    });
+  }, [
+    latestDetection,
+    latestVisualHealth,
+    latestReading,
+    mode,
+    isStale,
+    cameraStatus,
+    language,
+    userMode,
+  ]);
+
   return (
     <PlantIntelligenceContext.Provider
       value={{
@@ -1205,6 +1233,7 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
         activeAlerts: alertSummary.activeAlerts,
         dismissAlert,
         acknowledgeAlert,
+        plantCondition,
       }}
     >
       {children}

@@ -64,6 +64,8 @@ export interface VisualHealthAnalysisResult {
   baselineDeltas?: VisualChangeDeltas | null;
   mlResult?: LeafHealthMLResult | null;
   nonPlantRejectionReason?: string;
+  wiltingDetected?: boolean;
+  viableFoliagePercent?: number;
 }
 
 let offscreenHealthCanvas: HTMLCanvasElement | null = null;
@@ -434,7 +436,13 @@ export function analyzeVisualPlantHealth(
   }
 
   // Canopy Posture / Wilting Indicator
-  if (aspectRatio < cfg.wiltingAspectRatioMin || canopyDensity < cfg.canopyDensityMin) {
+  const wiltingDetected = aspectRatio < cfg.wiltingAspectRatioMin || canopyDensity < cfg.canopyDensityMin;
+  const viableFoliagePercent = Math.max(
+    0,
+    Math.min(100, Math.round((100 - necroticBrownPercent - (chlorosisYellowPercent * 0.75)) * 10) / 10)
+  );
+
+  if (wiltingDetected) {
     indicators.push({
       id: 'ind_vigor_wilting',
       type: 'structure',
@@ -490,6 +498,8 @@ export function analyzeVisualPlantHealth(
     timestamp,
     statusText: baselineEval.statusReason,
     baselineDeltas: baselineEval.deltas,
+    wiltingDetected,
+    viableFoliagePercent,
   };
 }
 
@@ -530,5 +540,7 @@ function createUnknownResult(
     timestamp,
     statusText,
     nonPlantRejectionReason: rejectionReason,
+    wiltingDetected: false,
+    viableFoliagePercent: 0,
   };
 }

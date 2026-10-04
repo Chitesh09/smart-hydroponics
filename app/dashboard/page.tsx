@@ -15,6 +15,7 @@ import { WhatChangedCard } from '@/components/ui/WhatChangedCard';
 import { EnvironmentPlantCard } from '@/components/ui/EnvironmentPlantCard';
 import { PlantEnvironmentGrid } from '@/components/ui/PlantEnvironmentGrid';
 import { PlantAlertCard } from '@/components/ui/PlantAlertCard';
+import { PlantConditionCard } from '@/components/ui/PlantConditionCard';
 import { getFarmerCopy, getLocalizedLifecycleState } from '@/lib/intelligence/farmerSemanticLayer';
 
 import styles from './page.module.css';
@@ -57,6 +58,7 @@ export default function Dashboard() {
     alertSummary,
     dismissAlert,
     acknowledgeAlert,
+    plantCondition,
   } = usePlantIntelligence();
 
   const [selectedMetric, setSelectedMetric] = useState<'ph' | 'tds' | 'waterLevel' | 'distance'>('ph');
@@ -580,6 +582,15 @@ export default function Dashboard() {
         </div>
 
       </div>
+
+      {/* ============================================================ */}
+      {/* 2B. REAL-TIME PLANT CONDITION ASSESSMENT                     */}
+      {/* ============================================================ */}
+      <PlantConditionCard
+        assessment={plantCondition}
+        language={language}
+        userMode={userMode}
+      />
 
       {/* ============================================================ */}
       {/* 3. SECONDARY: PROMINENT "WHAT SHOULD I DO NOW?" SECTION       */}
