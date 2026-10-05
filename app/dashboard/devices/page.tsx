@@ -217,32 +217,20 @@ export default function DeviceManagementPage() {
         </div>
 
         <div className={styles.actionRow}>
-
-          {/* Simulation vs Real Mode Toggle */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            background: 'var(--bg-canvas)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '2px',
-            gap: '2px',
-          }}>
-            <button
-              onClick={() => setMode('simulation')}
-              className={`btn ${mode === 'simulation' ? 'btn-primary' : 'btn-ghost'}`}
-              style={{ padding: '6px 12px', fontSize: '11.5px' }}
-            >
-              {copy.devices.simModeBtn}
-            </button>
-            <button
-              onClick={() => setMode('real')}
-              className={`btn ${mode === 'real' ? 'btn-primary' : 'btn-ghost'}`}
-              style={{ padding: '6px 12px', fontSize: '11.5px' }}
-            >
-              {copy.devices.realSerialBtn}
-            </button>
-          </div>
+          <span
+            style={{
+              fontSize: '11px',
+              fontFamily: 'var(--font-mono)',
+              padding: '4px 10px',
+              borderRadius: 'var(--radius-xs)',
+              background: 'var(--bg-canvas)',
+              border: '1px solid var(--border-default)',
+              color: mode === 'real' ? 'var(--color-green)' : 'var(--color-warning)',
+              textTransform: 'uppercase',
+            }}
+          >
+            {mode === 'real' ? '● Real Hardware Pipeline' : '○ Simulation Fallback'}
+          </span>
         </div>
       </div>
 

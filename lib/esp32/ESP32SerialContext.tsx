@@ -91,6 +91,13 @@ interface ESP32SerialContextType {
   disconnect: () => Promise<void>;
   setMode: (mode: 'real' | 'simulation') => void;
 
+  // Packet Validation & Telemetry Tracking
+  packetsReceived: number;
+  validPacketsReceived: number;
+  packetsCorrupted: number;
+  lastPacketValid: boolean | null;
+  lastPacketError: string | null;
+
   // IoT Device Management
   devices: IoTDevice[];
   activeDeviceId: string;
@@ -129,6 +136,13 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
   const [lastUpdateTime, setLastUpdateTime] = useState<number | null>(null);
   const [isStale, setIsStale] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Packet metrics state
+  const [packetsReceived, setPacketsReceived] = useState<number>(0);
+  const [validPacketsReceived, setValidPacketsReceived] = useState<number>(0);
+  const [packetsCorrupted, setPacketsCorrupted] = useState<number>(0);
+  const [lastPacketValid, setLastPacketValid] = useState<boolean | null>(null);
+  const [lastPacketError, setLastPacketError] = useState<string | null>(null);
 
   // Modern Calibration Profile State
   const [calibrationProfile, setCalibrationProfile] = useState<SensorCalibrationProfile>(() => {
@@ -536,27 +550,28 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
 
   // Direct Serial Stream Parser with Telemetry Pipeline
   const readSerialLoop = useCallback(async (port: SerialPort) => {
-    let decoder: TextDecoderStream | null = null;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     let buffer = '';
+    const textDecoder = new TextDecoder();
 
     try {
-      decoder = new TextDecoderStream();
-      port.readable.pipeTo(decoder.writable as unknown as WritableStream<string>);
-      const reader = decoder.readable.getReader();
-      readerRef.current = reader;
+      reader = (port.readable as unknown as ReadableStream<Uint8Array>).getReader();
+      readerRef.current = reader as unknown as ReadableStreamDefaultReader<string>;
 
       while (keepReadingRef.current) {
         const { value, done } = await reader.read();
         if (done) break;
 
         if (value) {
-          buffer += value;
+          buffer += textDecoder.decode(value, { stream: true });
           const lines = buffer.split('\n');
           buffer = lines.pop() || '';
 
           for (const line of lines) {
             const rawPacket = line.trim();
             if (!rawPacket) continue;
+
+            setPacketsReceived((p) => p + 1);
 
             const validation = validateAndSanitizePacket(rawPacket, calibrationProfileRef.current);
 
@@ -574,6 +589,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
             );
 
             if (!validation.isValid) {
+              setPacketsCorrupted((c) => c + 1);
+              setLastPacketValid(false);
+              setLastPacketError(validation.errorMessage || 'Invalid telemetry packet');
               addTelemetryLog(
                 'warning',
                 'Malformed Packet Filtered',
@@ -595,6 +613,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
               lastHeartbeatRef.current = now;
               setLastUpdateTime(now);
               setIsStale(false);
+              setLastPacketValid(true);
+              setLastPacketError(null);
+              setValidPacketsReceived((v) => v + 1);
 
               // Update noise buffers
               if (r.ph !== undefined) phWindowRef.current = [...phWindowRef.current, r.ph].slice(-5);
@@ -652,6 +673,7 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
       keepReadingRef.current = false;
       if (readerRef.current) {
         try { await readerRef.current.cancel(); } catch {}
+        try { (readerRef.current as unknown as ReadableStreamDefaultReader).releaseLock(); } catch {}
         readerRef.current = null;
       }
       if (portRef.current) {
@@ -659,7 +681,12 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
         portRef.current = null;
       }
       setConnectionState('disconnected');
-      setModeState('simulation');
+      setError('ESP32 device disconnected unexpectedly. Check USB connection.');
+      setIsStale(true);
+    } finally {
+      if (reader) {
+        try { reader.releaseLock(); } catch {}
+      }
     }
   }, [activeDeviceId, addTelemetryLog]);
 
@@ -839,6 +866,11 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
       } catch {
         // Ignore cancel errors
       }
+      try {
+        (readerRef.current as unknown as ReadableStreamDefaultReader).releaseLock();
+      } catch {
+        // Ignore lock errors
+      }
       readerRef.current = null;
     }
 
@@ -852,9 +884,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
     }
 
     setConnectionState('disconnected');
-    setModeState('simulation');
-    setIsStale(false);
-    addTelemetryLog('info', 'ESP32 Disconnected', 'Switched to local simulated telemetry mode.');
+    setIsStale(true);
+    setError(null);
+    addTelemetryLog('info', 'ESP32 Disconnected', 'Serial port closed by user.');
     checkAuthorizedPorts();
   }, [addTelemetryLog, checkAuthorizedPorts]);
 
@@ -967,6 +999,11 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
         reconnect,
         disconnect,
         setMode,
+        packetsReceived,
+        validPacketsReceived,
+        packetsCorrupted,
+        lastPacketValid,
+        lastPacketError,
         devices,
         activeDeviceId,
         activeDevice,

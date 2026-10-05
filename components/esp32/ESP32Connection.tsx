@@ -1,5 +1,10 @@
 'use client';
 
+// ============================================================
+// HydroSmart — ESP32 Station Hardware Gateway Component
+// Production Web Serial (115200 Baud) Connection & Telemetry Interface
+// ============================================================
+
 import React, { useState, useEffect } from 'react';
 import { useESP32Serial } from '@/lib/esp32/ESP32SerialContext';
 import { usePlantIntelligence } from '@/lib/intelligence/PlantIntelligenceContext';
@@ -19,27 +24,28 @@ export default function ESP32Connection() {
     reconnect,
     disconnect,
     setMode,
+    packetsReceived,
+    validPacketsReceived,
+    packetsCorrupted,
+    lastPacketValid,
+    lastPacketError,
   } = useESP32Serial();
 
   const { language } = usePlantIntelligence();
   const isKn = language === 'kn';
 
-  const [secondsAgo, setSecondsAgo] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!lastUpdateTime) {
-      setSecondsAgo(null);
-      return;
-    }
-    const updateTime = () => {
-      setSecondsAgo(Math.max(0, Math.floor((Date.now() - lastUpdateTime) / 1000)));
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
     return () => clearInterval(interval);
-  }, [lastUpdateTime]);
+  }, []);
 
-  // Handle unsupported browsers (not Chrome/Edge/Chromium)
+  const secondsAgo = lastUpdateTime ? Math.max(0, Math.floor((now - lastUpdateTime) / 1000)) : null;
+
+  // Handle unsupported browsers (Firefox, Safari, non-Chromium)
   if (!supported) {
     return (
       <div className={styles.stationCard}>
@@ -64,9 +70,11 @@ export default function ESP32Connection() {
               ? 'ನಿಮ್ಮ ವೆಬ್ ಬ್ರೌಸರ್ ನೇರ USB ಸೀರಿಯಲ್ ಸಂಪರ್ಕವನ್ನು ಬೆಂಬಲಿಸುವುದಿಲ್ಲ. ನೈಜ ESP32 ಹಾರ್ಡ್‌ವೇರ್ ಸಂಪರ್ಕಿಸಲು ದಯವಿಟ್ಟು Google Chrome, Microsoft Edge ಅಥವಾ Chromium ಆಧಾರಿತ ಬ್ರೌಸರ್ ಬಳಸಿ.'
               : 'Your browser does not support the Web Serial API for direct USB communication. Please open HydroSmart in Google Chrome, Microsoft Edge, or a Chromium-based browser to connect real ESP32 hardware.'}
           </p>
-          <div style={{ marginTop: '12px' }}>
-            <span className={styles.paramLabel}>{isKn ? 'ಪ್ರಸ್ತುತ ಮೂಲ' : 'Current Source'}: </span>
-            <span className={styles.paramValue}>{isKn ? 'ಸ್ಥಳೀಯ ಸಿಮ್ಯುಲೇಶನ್' : 'Local Simulation'}</span>
+          <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className={styles.paramLabel}>{isKn ? 'ಪ್ರಸ್ತುತ ಮೋಡ್' : 'Active Mode'}: </span>
+            <span className={styles.paramValue} style={{ color: 'var(--color-warning)' }}>
+              {isKn ? 'ಸಿಮ್ಯುಲೇಶನ್ ಫಾಲ್‌ಬ್ಯಾಕ್' : 'Simulation Fallback'}
+            </span>
           </div>
         </div>
       </div>
@@ -77,25 +85,21 @@ export default function ESP32Connection() {
   const isConnecting = connectionState === 'connecting';
   const isError = connectionState === 'error';
 
-  // Sensor Channel Values (strictly pH, TDS, Water Level)
+  // Determine Telemetry Health State
+  const hasValidRealData = isConnected && validPacketsReceived > 0;
+  const hasInvalidPacketsOnly = isConnected && packetsReceived > 0 && validPacketsReceived === 0;
+
+  // Sensor Channel Values
   const phVal = latestReading?.ph;
+  const rawPhVal = latestReading?.rawPh;
   const tdsVal = latestReading?.tds;
+  const rawTdsVal = latestReading?.rawTds;
   const wlVal = latestReading?.waterLevel;
   const distVal = latestReading?.distance;
 
-  const getChannelStatus = (val: number | undefined, unit: string) => {
-    if (isConnected) {
-      return val !== undefined ? `${val} ${unit} · Connected` : 'Connected';
-    }
-    if (mode === 'simulation') {
-      return val !== undefined ? `${val} ${unit} · Simulated` : 'Simulated';
-    }
-    return 'Disconnected';
-  };
-
   return (
     <div className={styles.stationCard}>
-      {/* 1. Header */}
+      {/* 1. Header & Live Connection Badge */}
       <div className={styles.stationHeader}>
         <div className={styles.headerLeft}>
           <span className={styles.categoryLabel}>HARDWARE GATEWAY · 115200 BAUD</span>
@@ -117,7 +121,7 @@ export default function ESP32Connection() {
             <span className={styles.statusDot} />
             <span>
               {isConnected
-                ? (isStale ? (isKn ? 'ಡೇಟಾ ಹಳೆಯದಾಗಿದೆ' : 'STALE TELEMETRY') : (isKn ? 'ಸಂಪರ್ಕಗೊಂಡಿದೆ' : 'CONNECTED'))
+                ? (isStale ? (isKn ? 'ಡೇಟಾ ವಿಳಂಬ' : 'STALE TELEMETRY') : (isKn ? 'ಸಂಪರ್ಕಗೊಂಡಿದೆ' : 'CONNECTED'))
                 : isConnecting
                 ? (isKn ? 'ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ...' : 'CONNECTING...')
                 : isError
@@ -132,8 +136,9 @@ export default function ESP32Connection() {
 
       {/* 2. Technical Metadata Grid */}
       <div className={styles.paramsGrid}>
+        {/* Connection State */}
         <div className={styles.paramItem}>
-          <span className={styles.paramLabel}>Status</span>
+          <span className={styles.paramLabel}>ESP32 Hardware</span>
           <span
             className={`${styles.paramValue} ${
               isConnected
@@ -145,41 +150,72 @@ export default function ESP32Connection() {
                 : styles.textMuted
             }`}
           >
-            {isConnected ? (isStale ? 'STALE' : 'CONNECTED') : connectionState.toUpperCase()}
+            {isConnected ? (isStale ? 'STALE LINK' : 'CONNECTED') : connectionState.toUpperCase()}
           </span>
         </div>
 
+        {/* Source Identity */}
         <div className={styles.paramItem}>
-          <span className={styles.paramLabel}>Source</span>
-          <span className={styles.paramValue}>
-            {mode === 'real' ? 'USB Serial' : 'Simulation'}
-          </span>
-        </div>
-
-        <div className={styles.paramItem}>
-          <span className={styles.paramLabel}>Baud</span>
-          <span className={styles.paramValue}>115200</span>
-        </div>
-
-        <div className={styles.paramItem}>
-          <span className={styles.paramLabel}>Telemetry</span>
+          <span className={styles.paramLabel}>Data Source</span>
           <span
             className={`${styles.paramValue} ${
-              mode === 'real' && !isStale ? styles.textGreen : mode === 'real' ? styles.textAmber : styles.textChampagne
+              isConnected ? styles.textGreen : mode === 'real' ? styles.textMuted : styles.textChampagne
             }`}
           >
-            {mode === 'real' ? (isStale ? 'STALE' : 'LIVE') : 'SIMULATION'}
+            {isConnected ? 'LIVE ESP32' : mode === 'real' ? 'REAL (DISCONNECTED)' : 'SIMULATION'}
           </span>
         </div>
 
+        {/* Baud Rate */}
         <div className={styles.paramItem}>
-          <span className={styles.paramLabel}>Last Telemetry</span>
+          <span className={styles.paramLabel}>Baud Rate</span>
+          <span className={styles.paramValue}>115200 8-N-1</span>
+        </div>
+
+        {/* Telemetry Stream Quality */}
+        <div className={styles.paramItem}>
+          <span className={styles.paramLabel}>Telemetry Stream</span>
+          <span
+            className={`${styles.paramValue} ${
+              hasValidRealData && !isStale
+                ? styles.textGreen
+                : hasInvalidPacketsOnly
+                ? styles.textRed
+                : isConnected && isStale
+                ? styles.textAmber
+                : mode === 'real'
+                ? styles.textMuted
+                : styles.textChampagne
+            }`}
+          >
+            {isConnected
+              ? hasInvalidPacketsOnly
+                ? 'INVALID / NO VALID DATA'
+                : hasValidRealData
+                ? isStale
+                  ? 'STALE PACKETS'
+                  : 'LIVE TELEMETRY'
+                : 'AWAITING PACKETS'
+              : mode === 'real'
+              ? 'OFFLINE'
+              : 'SIMULATED FALLBACK'}
+          </span>
+        </div>
+
+        {/* Packet Activity / Latency */}
+        <div className={styles.paramItem}>
+          <span className={styles.paramLabel}>Packet Feed</span>
           <span className={styles.paramValue}>
-            {secondsAgo !== null
+            {isConnected
+              ? `${validPacketsReceived} ok / ${packetsCorrupted} err (${packetsReceived} tot)`
+              : secondsAgo !== null
               ? `${secondsAgo}s ago`
-              : lastUpdateTime
-              ? 'Just now'
-              : 'Awaiting data'}
+              : 'No packets'}
+            {lastPacketValid !== null && (
+              <span style={{ fontSize: '9px', marginLeft: '4px', color: lastPacketValid ? 'var(--color-green)' : 'var(--color-danger)' }}>
+                {lastPacketValid ? '✓' : '✗'}
+              </span>
+            )}
           </span>
         </div>
       </div>
@@ -189,130 +225,217 @@ export default function ESP32Connection() {
       {/* 3. Available Sensor Channels */}
       <div className={styles.channelsSection}>
         <div className={styles.channelsTitle}>
-          <span>AVAILABLE SENSOR CHANNELS</span>
+          <span>SUPPORTED SENSOR CHANNELS (ESP32)</span>
         </div>
 
         <div className={styles.channelsList}>
           {/* Channel 1: pH Sensor */}
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
-              <span className={styles.channelName}>pH</span>
-              <span className={styles.channelDesc}>Analog Glass Electrode</span>
+              <span className={styles.channelName}>pH Acidity Sensor</span>
+              <span className={styles.channelDesc}>Analog ADC GPIO 32 · Glass Electrode</span>
             </div>
             <div className={styles.channelStatus}>
-              <span className={isConnected ? styles.channelBadgeLive : styles.channelBadgeSim}>
-                {getChannelStatus(phVal ? Number(phVal.toFixed(2)) : undefined, 'pH')}
-              </span>
+              {isConnected ? (
+                hasValidRealData && phVal !== undefined ? (
+                  <span className={styles.channelBadgeLive}>
+                    {phVal.toFixed(2)} pH {rawPhVal !== undefined ? `(Raw: ${rawPhVal.toFixed(2)}V)` : ''} · LIVE ESP32
+                  </span>
+                ) : (
+                  <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
+                    {hasInvalidPacketsOnly ? 'INVALID DATA' : 'AWAITING DATA'}
+                  </span>
+                )
+              ) : mode === 'simulation' ? (
+                <span className={styles.channelBadgeSim}>
+                  {phVal !== undefined ? `${phVal.toFixed(2)} pH` : '6.05 pH'} · SIMULATED
+                </span>
+              ) : (
+                <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
+                  DISCONNECTED
+                </span>
+              )}
             </div>
           </div>
 
           {/* Channel 2: TDS Sensor */}
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
-              <span className={styles.channelName}>TDS</span>
-              <span className={styles.channelDesc}>Mineral Electrical Conductivity</span>
+              <span className={styles.channelName}>TDS Mineral Concentration</span>
+              <span className={styles.channelDesc}>Analog ADC GPIO 33 · Electrical Conductivity</span>
             </div>
             <div className={styles.channelStatus}>
-              <span className={isConnected ? styles.channelBadgeLive : styles.channelBadgeSim}>
-                {getChannelStatus(tdsVal ? Math.round(tdsVal) : undefined, 'PPM')}
-              </span>
+              {isConnected ? (
+                hasValidRealData && tdsVal !== undefined ? (
+                  <span className={styles.channelBadgeLive}>
+                    {Math.round(tdsVal)} PPM {rawTdsVal !== undefined ? `(Raw: ${rawTdsVal.toFixed(2)}V)` : ''} · LIVE ESP32
+                  </span>
+                ) : (
+                  <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
+                    {hasInvalidPacketsOnly ? 'INVALID DATA' : 'AWAITING DATA'}
+                  </span>
+                )
+              ) : mode === 'simulation' ? (
+                <span className={styles.channelBadgeSim}>
+                  {tdsVal !== undefined ? `${Math.round(tdsVal)} PPM` : '980 PPM'} · SIMULATED
+                </span>
+              ) : (
+                <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
+                  DISCONNECTED
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Channel 3: Water Level Sensor */}
+          {/* Channel 3: HC-SR04 Ultrasonic Water Level Sensor */}
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
-              <span className={styles.channelName}>Water Level</span>
-              <span className={styles.channelDesc}>HC-SR04 Ultrasonic Air Gap</span>
+              <span className={styles.channelName}>Water Level & Ultrasonic Air Gap</span>
+              <span className={styles.channelDesc}>HC-SR04 TRIG: GPIO 12 · ECHO: GPIO 13</span>
             </div>
             <div className={styles.channelStatus}>
-              <span className={isConnected ? styles.channelBadgeLive : styles.channelBadgeSim}>
-                {isConnected
-                  ? (wlVal !== undefined ? `${Math.round(wlVal)}% (${distVal?.toFixed(1) ?? '--'} cm) · Connected` : 'Connected')
-                  : (mode === 'simulation' ? `${Math.round(wlVal ?? 82)}% (${distVal?.toFixed(1) ?? '21.0'} cm) · Simulated` : 'Disconnected')}
-              </span>
+              {isConnected ? (
+                hasValidRealData && wlVal !== undefined ? (
+                  <span className={styles.channelBadgeLive}>
+                    {Math.round(wlVal)}% ({distVal?.toFixed(1) ?? '--'} cm) · LIVE ESP32
+                  </span>
+                ) : (
+                  <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
+                    {hasInvalidPacketsOnly ? 'INVALID DATA' : 'AWAITING DATA'}
+                  </span>
+                )
+              ) : mode === 'simulation' ? (
+                <span className={styles.channelBadgeSim}>
+                  {wlVal !== undefined ? `${Math.round(wlVal)}%` : '82%'} ({distVal?.toFixed(1) ?? '21.0'} cm) · SIMULATED
+                </span>
+              ) : (
+                <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
+                  DISCONNECTED
+                </span>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* 4. Error & Recovery Banner */}
-      {isError && (
+      {/* 4. Error & Diagnostic Advice Banner */}
+      {(isError || error || hasInvalidPacketsOnly) && (
         <div className={styles.errorBanner}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-            <span style={{ color: 'var(--color-danger)', fontWeight: 800, fontSize: '14px' }}>!</span>
+            <span style={{ color: 'var(--color-danger)', fontWeight: 800, fontSize: '15px' }}>!</span>
             <div>
               <div style={{ fontWeight: 700, fontSize: '12.5px', color: 'var(--color-danger)' }}>
-                Unable to connect to ESP32
+                {hasInvalidPacketsOnly
+                  ? 'Telemetry Packets Malformed / Invalid'
+                  : 'Serial Connection Issue'}
               </div>
               <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                {error || 'The serial COM port could not be opened.'}
+                {hasInvalidPacketsOnly
+                  ? (lastPacketError || 'Incoming data cannot be parsed. Verify baud rate is 115200 and format is newline-delimited JSON.')
+                  : (error || 'The serial COM port could not be opened.')}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Recovery Action: Close Arduino IDE Serial Monitor, PuTTY, or other terminal applications holding the COM port, ensure USB cable is connected, then retry.
+                Recovery Action: Close Arduino IDE Serial Monitor, PuTTY, or other terminal applications holding the COM port, verify USB cable is connected, then retry.
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 5. Actions Row */}
+      {/* 5. Primary Action Row */}
       <div className={styles.actionsRow}>
         {isConnected ? (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={disconnect}
-            style={{ fontSize: '12px', padding: '7px 16px' }}
-          >
-            Disconnect ESP32
-          </button>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={disconnect}
+              style={{
+                fontSize: '12.5px',
+                padding: '8px 20px',
+                fontWeight: 700,
+                color: 'var(--color-red, #EF4444)',
+                border: '1px solid var(--color-red, #EF4444)',
+              }}
+            >
+              [ DISCONNECT ]
+            </button>
+
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              Connected via Web Serial at 115200 baud
+            </span>
+          </div>
         ) : isConnecting ? (
           <button
             type="button"
             className="btn btn-primary"
             disabled
-            style={{ fontSize: '12px', padding: '7px 16px', opacity: 0.75 }}
+            style={{ fontSize: '12.5px', padding: '8px 20px', opacity: 0.75, fontWeight: 700 }}
           >
-            Connecting to ESP32...
+            CONNECTING TO ESP32...
           </button>
         ) : (
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+            {/* Primary Connect Button */}
             <button
               type="button"
               className="btn btn-primary"
               onClick={connect}
-              style={{ fontSize: '12px', padding: '7px 18px', fontWeight: 700 }}
+              style={{
+                fontSize: '13px',
+                padding: '9px 24px',
+                fontWeight: 800,
+                letterSpacing: '0.04em',
+                background: 'var(--color-champagne, #F8E7C9)',
+                color: 'var(--color-emerald-ink, #064E3B)',
+                border: '1px solid #E8DFD5',
+                cursor: 'pointer',
+              }}
             >
-              Connect ESP32
+              [ CONNECT ESP32 ]
             </button>
 
+            {/* Reconnect Previous Port Button */}
             {hasAuthorizedPort && (
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={reconnect}
-                style={{ fontSize: '12px', padding: '7px 14px' }}
+                style={{ fontSize: '12px', padding: '8px 16px' }}
               >
                 Reconnect Previous Port
               </button>
             )}
 
-            {mode === 'real' && (
+            {/* Simulation Toggle Option */}
+            {mode === 'real' ? (
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={() => setMode('simulation')}
-                style={{ fontSize: '11.5px', padding: '6px 12px' }}
+                style={{ fontSize: '11.5px', padding: '6px 12px', color: 'var(--text-muted)' }}
               >
-                Switch to Simulation
+                Use Simulation Fallback
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setMode('real')}
+                style={{ fontSize: '11.5px', padding: '6px 12px', color: 'var(--color-teal)' }}
+              >
+                Switch to Real Hardware Mode
               </button>
             )}
           </div>
         )}
 
         <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          {isConnected ? 'USB CDC @ 115200 8-N-1' : mode === 'real' ? 'Awaiting hardware link' : 'Autonomous simulation engine'}
+          {isConnected
+            ? 'USB CDC Link @ 115200 Baud'
+            : mode === 'real'
+            ? 'Real Hardware Mode (Awaiting serial pairing)'
+            : 'Virtual Simulation Engine Active'}
         </div>
       </div>
     </div>

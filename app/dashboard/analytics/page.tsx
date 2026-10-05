@@ -523,16 +523,16 @@ export default function AnalyticsPage() {
                       <strong style={{ color: 'var(--color-teal)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '6px' }}>Observation:</strong>
                       {milestone.description}
                     </div>
-                    {('context' in milestone && milestone.context) && (
+                    {('context' in milestone && Boolean((milestone as Record<string, unknown>).context)) && (
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                         <strong style={{ color: 'var(--color-emerald)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '6px' }}>Context:</strong>
-                        {(milestone as any).context}
+                        {String((milestone as Record<string, unknown>).context)}
                       </div>
                     )}
-                    {('significance' in milestone && milestone.significance) && (
+                    {('significance' in milestone && Boolean((milestone as Record<string, unknown>).significance)) && (
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                         <strong style={{ color: 'var(--color-amber)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '6px' }}>Significance:</strong>
-                        {(milestone as any).significance}
+                        {String((milestone as Record<string, unknown>).significance)}
                       </div>
                     )}
                   </div>

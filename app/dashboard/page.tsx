@@ -6,7 +6,6 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { useESP32Serial } from '@/lib/esp32/ESP32SerialContext';
 import { useCamera } from '@/lib/camera/CameraContext';
 import { usePlantIntelligence } from '@/lib/intelligence/PlantIntelligenceContext';
-import ESP32Connection from '@/components/esp32/ESP32Connection';
 import { LiveLineChart } from '@/components/LiveLineChart';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DataSourceBadge } from '@/components/ui/DataSourceBadge';
@@ -244,6 +243,24 @@ export default function Dashboard() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <DataSourceBadge mode={mode} isStale={isStale} hasData={latestReading !== null} />
+          {userMode === 'technical' && (
+            <Link
+              href="/dashboard/devices"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '11px',
+                padding: '4px 10px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                textDecoration: 'none',
+              }}
+              title="Open IoT Station hardware gateway"
+            >
+              <span>⚙</span>
+              <span>{isKn ? 'IoT ಸ್ಟೇಷನ್' : 'IoT Station'}</span>
+            </Link>
+          )}
           {secondsAgo !== null && (
             <span className="scientific-meta">
               {isKn ? `${secondsAgo}ಸೆ ಹಿಂದೆ ಸಿಂಕ್ ಆಗಿದೆ` : `Synced ${secondsAgo}s ago`}
@@ -758,8 +775,22 @@ export default function Dashboard() {
             />
           )}
 
-          <div style={{ marginTop: '16px' }}>
-            <ESP32Connection />
+          <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
+            <Link
+              href="/dashboard/devices"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '12px',
+                padding: '8px 16px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                textDecoration: 'none',
+              }}
+            >
+              <span>⚙</span>
+              <span>{isKn ? 'IoT ಸ್ಟೇಷನ್‌ನಲ್ಲಿ ESP32 ನಿರ್ವಹಿಸಿ' : 'Manage ESP32 in IoT Station →'}</span>
+            </Link>
           </div>
         </div>
       )}
