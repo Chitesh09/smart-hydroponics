@@ -382,8 +382,8 @@ function generateStructuredRecommendations(
       category: 'inspection',
       priority: 'low',
       title: 'Maintain Current Regimen',
-      action: 'Continue periodic camera scans and routine reservoir inspections. All trajectories are within safe parameters.',
-      reasoning: 'System chemistry and visual canopy development are in equilibrium with no immediate corrective interventions required. (ADVISORY GUIDANCE ONLY)',
+      action: 'Continue periodic telemetry logging and routine reservoir inspections. All trajectories are within safe parameters.',
+      reasoning: 'System chemistry and root-zone water parameters are in equilibrium with no immediate corrective interventions required. (ADVISORY GUIDANCE ONLY)',
       timestamp: now,
     });
   }

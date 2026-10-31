@@ -1,16 +1,14 @@
 // ============================================================
-// HydroSmart — Multimodal Plant Health Engine
-// Cross-Domain Relational Data Fusion (Camera + ESP32 + History)
+// HydroSmart — Sensor Telemetry Health Fusion Engine
+// Evaluates ESP32 Telemetry + Targets + Historical Trends
 // ============================================================
 
 import {
-  CameraHealthInput,
   ESP32HealthInput,
   HistoricalHealthInput,
   CropTargetProfile,
   MultimodalHealthAssessment,
   HealthTrend,
-  VisualHealthState
 } from './types';
 
 /**
@@ -48,7 +46,7 @@ function evaluateHistoricalTrends(
   } else if (avgDelta < -2.5) {
     return {
       trend: 'declining',
-      trendExplanation: `Health trajectory is declining (${avgDelta.toFixed(1)} pts/step). Environmental or optical stress is compounding.`,
+      trendExplanation: `Health trajectory is declining (${avgDelta.toFixed(1)} pts/step). Environmental stress is compounding.`,
     };
   } else {
     return {
@@ -59,11 +57,10 @@ function evaluateHistoricalTrends(
 }
 
 /**
- * Multimodal Plant Health Fusion Engine
- * Combines Camera + ESP32 + Historical data into a relational assessment.
+ * Sensor Health Fusion Engine
+ * Combines ESP32 Real-Time Telemetry + Target Envelopes + Historical Trajectory.
  */
 export function multimodalHealthEngine(
-  camera: CameraHealthInput,
   esp32: ESP32HealthInput,
   history: HistoricalHealthInput,
   cropProfile: CropTargetProfile
@@ -96,19 +93,6 @@ export function multimodalHealthEngine(
     observations.push(`Ultrasonic sensor measured reservoir water level at ${Math.round(esp32.waterLevel)}% capacity (${esp32.distance ? esp32.distance.toFixed(1) : '--'} cm distance).`);
   }
 
-  // Camera Observations
-  if (camera.isPlantDetected) {
-    observations.push(`Camera vision detected active plant canopy covering ${camera.canopyCoveragePercent ?? '--'}% of frame (${camera.speciesName ?? 'Unknown crop'}).`);
-    if (camera.chlorosisYellowPercent && camera.chlorosisYellowPercent > 8) {
-      observations.push(`Optical chromatic analysis detected ${camera.chlorosisYellowPercent}% yellowing/chlorosis on leaf lamina.`);
-    }
-    if (camera.necroticBrownPercent && camera.necroticBrownPercent > 3) {
-      observations.push(`Optical spectral analysis detected ${camera.necroticBrownPercent}% necrotic browning on leaf margins/tips.`);
-    }
-  } else {
-    observations.push('Camera vision indicates no plant canopy or webcam sensor is in standby.');
-  }
-
   // Historical Trends
   const { trend, trendExplanation } = evaluateHistoricalTrends(history);
   if (trendExplanation) {
@@ -116,13 +100,12 @@ export function multimodalHealthEngine(
   }
 
   // ============================================================
-  // 2. CROSS-DOMAIN RELATIONAL INTERPRETATIONS
+  // 2. AGRONOMIC INTERPRETATIONS & ANOMALY EVALUATION
   // ============================================================
 
   const hasPh = esp32.ph !== undefined;
   const hasTds = esp32.tds !== undefined;
   const hasWater = esp32.waterLevel !== undefined;
-  const isCameraActive = !!camera.isPlantDetected;
 
   const phVal = esp32.ph ?? 6.0;
   const tdsVal = esp32.tds ?? 900;
@@ -135,9 +118,6 @@ export function multimodalHealthEngine(
   const isWaterCritical = hasWater && waterVal < 18;
   const isWaterLow = hasWater && waterVal < 30;
 
-  const hasChlorosis = isCameraActive && (camera.chlorosisYellowPercent ?? 0) > 12;
-  const hasNecrosis = isCameraActive && (camera.necroticBrownPercent ?? 0) > 4;
-
   let environmentalState: 'optimal' | 'warning' | 'critical' = 'optimal';
   if (isWaterCritical || (isPhHigh && isTdsHigh) || (isPhLow && isTdsLow)) {
     environmentalState = 'critical';
@@ -145,53 +125,49 @@ export function multimodalHealthEngine(
     environmentalState = 'warning';
   }
 
-  const visualState: VisualHealthState = camera.visualHealthState || (isCameraActive ? 'healthy' : 'unknown');
-
-  // Relational Scenario A: Correlated Nutrient Deprivation
-  if (hasChlorosis && isTdsLow) {
-    anomalies.push('Correlated Nutrient Deprivation');
-    interpretations.push('Visual leaf yellowing co-occurs with TDS concentration below the target threshold.');
-    explanations.push('Visual stress was detected while TDS is below the configured range. These combined conditions may be associated with environmental or nutrient stress due to sub-optimal mineral salts in the reservoir solution.');
+  // Scenario A: Nutrient Depletion
+  if (isTdsLow) {
+    anomalies.push('Nutrient Deprivation');
+    interpretations.push(`TDS concentration (${Math.round(tdsVal)} PPM) is below target minimum (${cropProfile.tdsMin} PPM).`);
+    explanations.push('Available mineral ions in the reservoir solution are depleted. Supplement with balanced hydroponic nutrient stock.');
   }
 
-  // Relational Scenario B: Alkaline Nutrient Lockout
-  else if (hasChlorosis && isPhHigh) {
+  // Scenario B: Alkaline Chemical Lockout
+  if (isPhHigh) {
     anomalies.push('Alkaline Chemical Lockout');
-    interpretations.push('Visual chlorosis occurs despite adequate/elevated TDS due to high alkaline pH.');
-    explanations.push('Foliage discoloration co-occurs with alkaline pH (> target max). In hydroponic media, elevated pH can precipitate micro-nutrients like Iron (Fe) and Magnesium (Mg) into insoluble forms, causing optical chlorosis even if overall nutrient concentration is sufficient.');
+    interpretations.push(`Solution pH (${phVal.toFixed(2)}) is alkaline and exceeds target maximum (${cropProfile.phMax}).`);
+    explanations.push('Elevated pH precipitates micronutrients such as iron and phosphorus, impeding root uptake even when TDS is sufficient.');
   }
 
-  // Relational Scenario C: Osmotic Fertilizer Burn
-  else if (hasNecrosis && isTdsHigh) {
-    anomalies.push('Osmotic Fertilizer Burn');
-    interpretations.push('Leaf tip necrotic browning correlates with elevated TDS salinity above safe threshold.');
-    explanations.push('Necrotic browning on leaf margins co-occurs with TDS above the maximum threshold. Excessively high salt concentration increases osmotic pressure around the root zone, causing cell dehydration at the leaf margins (tip burn).');
+  // Scenario C: Acidic Root Burn Risk
+  if (isPhLow) {
+    anomalies.push('Acidic Root Zone');
+    interpretations.push(`Solution pH (${phVal.toFixed(2)}) is acidic and below target minimum (${cropProfile.phMin}).`);
+    explanations.push('Excessively low pH can damage delicate root hairs and reduce potassium/calcium uptake.');
   }
 
-  // Relational Scenario D: Hydraulic Drought / Cavitation
-  else if (isWaterCritical) {
+  // Scenario D: Osmotic Salinity / Fertilizer Burn
+  if (isTdsHigh) {
+    anomalies.push('Osmotic Fertilizer Elevation');
+    interpretations.push(`TDS concentration (${Math.round(tdsVal)} PPM) exceeds safe maximum (${cropProfile.tdsMax} PPM).`);
+    explanations.push('High mineral salt concentration creates osmotic pressure around the roots, hindering water uptake.');
+  }
+
+  // Scenario E: Hydraulic Deficit
+  if (isWaterCritical) {
     anomalies.push('Severe Hydraulic Deficit');
-    interpretations.push('Critical reservoir volume poses immediate risk of pump cavitation and hydraulic drought.');
-    explanations.push('Water level is in the critical zone (<18%). Submersible pump intake may suck air, leading to rapid root desiccation and loss of plant turgor pressure within hours.');
+    interpretations.push('Critical reservoir volume poses immediate risk of pump cavitation and dry roots.');
+    explanations.push('Water level is below 18%. Refill reservoir promptly with conditioned water.');
+  } else if (isWaterLow) {
+    anomalies.push('Low Reservoir Level');
+    interpretations.push(`Reservoir level is at ${Math.round(waterVal)}% capacity.`);
+    explanations.push('Water replenishment recommended before reaching critical limits.');
   }
 
-  // Relational Scenario E: Pre-Symptomatic Environmental Hazard
-  else if (visualState === 'healthy' && (isPhHigh || isPhLow || isTdsHigh || isTdsLow)) {
-    anomalies.push('Pre-Symptomatic Environmental Drift');
-    interpretations.push('Foliage currently appears healthy, but chemical parameters have drifted outside the biological target envelope.');
-    explanations.push('Visual plant structure shows healthy chlorophyll pigmentation, but environmental parameters have drifted outside configured targets. Hydroponic plants possess internal physiological buffers, but uncorrected drift typically manifests as visible stress within 24 to 72 hours.');
-  }
-
-  // Relational Scenario F: Optimal Equilibrium
-  else if (visualState === 'healthy' && environmentalState === 'optimal') {
-    interpretations.push('Both optical foliage indicators and physical environmental chemistry are synchronized within optimal bounds.');
-    explanations.push('The hydroponic system is in biological equilibrium. Root-zone nutrient availability matches crop metabolic requirements, and optical chlorophyll reflectance indicates vigorous photosynthesis.');
-  }
-
-  // Default interpretation if no specific scenario triggered
-  if (interpretations.length === 0) {
-    interpretations.push('Environmental and optical metrics are within tolerable physiological ranges.');
-    explanations.push('All measured parameters are within standard operating thresholds for the selected crop.');
+  // Scenario F: Optimal Equilibrium
+  if (environmentalState === 'optimal') {
+    interpretations.push('Closed-loop solution chemistry is synchronized within optimal physiological bounds.');
+    explanations.push('pH, nutrient salinity, and water volume align with metabolic requirements for ' + cropProfile.name + '.');
   }
 
   // ============================================================
@@ -199,18 +175,17 @@ export function multimodalHealthEngine(
   // Non-linear evaluation respecting limiting factor dynamics
   // ============================================================
 
-  const envScore = (hasPh ? (isPhHigh || isPhLow ? 65 : 95) : 80) * 0.35 +
-                   (hasTds ? (isTdsHigh || isTdsLow ? 65 : 95) : 80) * 0.35 +
-                   (hasWater ? (isWaterCritical ? 10 : isWaterLow ? 60 : 95) : 80) * 0.30;
+  const phScore = hasPh ? (isPhHigh || isPhLow ? 65 : 95) : 80;
+  const tdsScore = hasTds ? (isTdsHigh || isTdsLow ? 65 : 95) : 80;
+  const waterScore = hasWater ? (isWaterCritical ? 10 : isWaterLow ? 60 : 95) : 80;
 
-  const visScore = camera.visualHealthScore ?? (isCameraActive ? 90 : envScore);
+  const envScore = Math.round(phScore * 0.35 + tdsScore * 0.35 + waterScore * 0.30);
 
-  // Apply limiting factor (Liebig's Law): Severe water depletion caps overall score
-  let overallScore = Math.round(envScore * 0.50 + visScore * 0.50);
+  let overallScore = envScore;
   if (isWaterCritical) {
-    overallScore = Math.min(overallScore, 42); // Critical reservoir limits health
+    overallScore = Math.min(overallScore, 40);
   } else if (anomalies.length > 0) {
-    overallScore = Math.min(overallScore, 78);
+    overallScore = Math.min(overallScore, 75);
   }
 
   let overallHealthState: 'optimal' | 'warning' | 'critical' = 'optimal';
@@ -220,16 +195,14 @@ export function multimodalHealthEngine(
     overallHealthState = 'warning';
   }
 
-  // Confidence based on active sensor modalities
+  // Confidence based on active sensor telemetry
   let confidence = 50;
-  if (esp32.mode === 'real' && !esp32.isStale) confidence += 25;
-  else if (esp32.mode === 'simulation') confidence += 20;
-  if (isCameraActive) confidence += 25;
+  if (esp32.mode === 'real' && !esp32.isStale) confidence += 40;
+  else if (esp32.mode === 'simulation') confidence += 30;
 
   return {
     timestamp,
     overallScore,
-    visualState,
     environmentalState,
     overallHealthState,
     trend,

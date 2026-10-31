@@ -96,16 +96,10 @@ export function evaluateEnvironmentalHealth(
 }
 
 export function generateHealthReport(
-  environmental: EnvironmentalAssessment,
-  visualScore?: number
+  environmental: EnvironmentalAssessment
 ): PlantHealthReport {
   const timestamp = Date.now();
-  const envScore = environmental.compositeEnvironmentalScore;
-
-  // If visual score is available (future ML model), combine (50% env + 50% visual)
-  const overallHealthScore = visualScore !== undefined
-    ? Math.round(envScore * 0.5 + visualScore * 0.5)
-    : envScore;
+  const overallHealthScore = environmental.compositeEnvironmentalScore;
 
   let healthState: 'optimal' | 'warning' | 'critical' = 'optimal';
   if (overallHealthScore < 50 || environmental.phStatus === 'critical' || environmental.waterLevelStatus === 'critical') {
@@ -124,8 +118,7 @@ export function generateHealthReport(
   return {
     timestamp,
     overallHealthScore,
-    environmentalScore: envScore,
-    visualScore,
+    environmentalScore: overallHealthScore,
     healthState,
     summary,
   };

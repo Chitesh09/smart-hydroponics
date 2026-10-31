@@ -1,6 +1,6 @@
 // ============================================================
 // HydroSmart — Evidence Normalization Layer
-// Standardizes Heterogeneous Raw Inputs into Strongly Typed Evidence
+// Standardizes Telemetry & Botanical Target Data into Strongly Typed Evidence
 // Strictly Scientific: Preserves Disconnection & Never Fabricates Data
 // ============================================================
 
@@ -13,15 +13,11 @@ import {
   StructuredHealthState,
   SensorAvailabilityState,
 } from './types';
-import { PlantDetectionResult, PlantPresenceState } from '@/lib/vision/plantDetector';
-import { VisualHealthAnalysisResult } from '@/lib/vision/plantHealthAnalyzer';
 import { SensorReading } from '@/lib/esp32/ESP32SerialContext';
 import { SENSOR_THRESHOLDS } from '@/lib/sensorConfig';
 
 export interface RawEvidenceInputs {
   plantId: string;
-  detection: PlantDetectionResult | null;
-  visualHealth: VisualHealthAnalysisResult | null;
   cropIdentity: PlantIdentity | null;
   sensorReading: SensorReading | null;
   sensorHistory?: SensorReading[];
@@ -29,7 +25,6 @@ export interface RawEvidenceInputs {
   cropTargetProfile: CropTargetProfile;
   telemetryMode?: 'real' | 'simulation';
   isTelemetryStale?: boolean;
-  isCameraActive?: boolean;
 }
 
 export interface NormalizedEvidencePackage {
@@ -37,28 +32,14 @@ export interface NormalizedEvidencePackage {
   timestamp: number;
   evidenceList: PlantEvidence[];
   sensorEvidence: Record<'ph' | 'tds' | 'waterLevel', SensorEvidence>;
-  isCameraAvailable: boolean;
   isSensorAvailable: boolean;
   isSimulation: boolean;
-  presenceState: PlantPresenceState | 'NO_CAMERA';
-  isPlantDetected: boolean;
   speciesName?: string;
   speciesConfidence?: number;
   isSpeciesIdentified: boolean;
-  visualHealthState: StructuredHealthState;
-  visualHealthScore?: number;
-  chlorosisPercent?: number;
-  necroticPercent?: number;
-  canopyCoveragePercent?: number;
-  textureGradient?: number;
+  healthState: StructuredHealthState;
   hasHistoricalBaseline: boolean;
   observationCount: number;
-  historicalVisualDelta?: {
-    canopyDelta: number;
-    relativeCanopyChange: number;
-    chlorosisDelta: number;
-    necrosisDelta: number;
-  } | null;
   historicalSensorAssociation?: {
     waterDropOccurred: boolean;
     nutrientShiftOccurred: boolean;
@@ -69,8 +50,8 @@ export interface NormalizedEvidencePackage {
 }
 
 /**
- * Normalizes all available sensory, botanical, historical, and statistical data
- * into a structured package for the Multimodal Reasoning Engine.
+ * Normalizes all available sensor telemetry, botanical profile, historical, and statistical data
+ * into a structured package for the Sensor Reasoning Engine.
  */
 export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvidencePackage {
   const timestamp = Date.now();
@@ -80,7 +61,6 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
   const isSimulation = inputs.telemetryMode === 'simulation';
   const isStale = inputs.isTelemetryStale ?? false;
   const isSensorAvailable = inputs.sensorReading !== null && !isStale;
-  const isCameraAvailable = inputs.isCameraActive !== false && inputs.detection !== null;
 
   // ------------------------------------------------------------
   // 1. SENSOR EVIDENCE NORMALIZATION (pH, TDS, Water Level)
@@ -99,66 +79,86 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
       ? 'simulated'
       : 'available';
 
-  const resolveMetricQuality = (q?: string) => {
-    if (!isSensorAvailable) return 'unknown';
-    if (isStale) return 'stale';
-    if (q === 'INVALID') return 'invalid';
-    if (q === 'OUT_OF_RANGE') return 'out_of_range';
-    if (q === 'NOISY') return 'noisy';
-    if (q === 'UNCALIBRATED') return 'uncalibrated';
-    return 'reliable';
-  };
-
-  const phQualityState = resolveMetricQuality(reading?.quality?.ph);
-  const tdsQualityState = resolveMetricQuality(reading?.quality?.tds);
-  const waterQualityState = resolveMetricQuality(reading?.quality?.waterLevel);
-
-  // pH Sensor
-  const prevReading = history.length >= 2 ? history[history.length - 2] : null;
-  const currentPh = isSensorAvailable && isPhValid && reading ? reading.ph : undefined;
-  const prevPh = prevReading ? prevReading.ph : undefined;
-  const phDelta = currentPh !== undefined && prevPh !== undefined ? parseFloat((currentPh - prevPh).toFixed(2)) : undefined;
-
-  let phTrend: SensorEvidence['trend'] = 'insufficient_data';
-  if (phDelta !== undefined) {
-    if (phDelta > 0.10) phTrend = 'rising';
-    else if (phDelta < -0.10) phTrend = 'falling';
-    else phTrend = 'stable';
+  // Calculate Sensor Trends from history
+  let phTrend: SensorEvidence['trend'] = 'stable';
+  let phDelta = 0;
+  if (history.length >= 3 && reading?.ph !== undefined) {
+    const prevPh = history[history.length - 3].ph;
+    phDelta = parseFloat((reading.ph - prevPh).toFixed(2));
+    if (phDelta > 0.15) phTrend = 'rising';
+    else if (phDelta < -0.15) phTrend = 'falling';
   }
 
-  const isPhLow = currentPh !== undefined && currentPh < target.phMin;
-  const isPhHigh = currentPh !== undefined && currentPh > target.phMax;
-  const hasPhAnomaly = isPhLow || isPhHigh;
+  let tdsTrend: SensorEvidence['trend'] = 'stable';
+  let tdsDelta = 0;
+  if (history.length >= 3 && reading?.tds !== undefined) {
+    const prevTds = history[history.length - 3].tds;
+    tdsDelta = Math.round(reading.tds - prevTds);
+    if (tdsDelta > 40) tdsTrend = 'rising';
+    else if (tdsDelta < -40) tdsTrend = 'falling';
+  }
+
+  let waterTrend: SensorEvidence['trend'] = 'stable';
+  let waterDelta = 0;
+  if (history.length >= 3 && reading?.waterLevel !== undefined) {
+    const prevWater = history[history.length - 3].waterLevel;
+    waterDelta = parseFloat((reading.waterLevel - prevWater).toFixed(1));
+    if (waterDelta > 3.0) waterTrend = 'rising';
+    else if (waterDelta < -3.0) waterTrend = 'falling';
+  }
+
+  // --- pH Evidence ---
+  const phCurrent = isPhValid ? reading?.ph : undefined;
+  let phHasAnomaly = false;
+  let phSeverity: SensorEvidence['anomalySeverity'] = 'nominal';
+  let phAnomalyDetails = '';
+
+  if (phCurrent !== undefined) {
+    if (phCurrent < SENSOR_THRESHOLDS.ph.criticalMin || phCurrent > SENSOR_THRESHOLDS.ph.criticalMax) {
+      phHasAnomaly = true;
+      phSeverity = 'critical';
+      phAnomalyDetails = `pH ${phCurrent.toFixed(2)} is outside critical boundaries (${SENSOR_THRESHOLDS.ph.criticalMin}-${SENSOR_THRESHOLDS.ph.criticalMax}). Nutrient absorption is blocked.`;
+    } else if (phCurrent < target.phMin || phCurrent > target.phMax) {
+      phHasAnomaly = true;
+      phSeverity = 'warning';
+      phAnomalyDetails = `pH ${phCurrent.toFixed(2)} has drifted from target range (${target.phMin.toFixed(1)}-${target.phMax.toFixed(1)}).`;
+    }
+  }
+
+  const phQualityState: SensorEvidence['quality'] = !isSensorAvailable
+    ? 'stale'
+    : reading?.quality?.ph === 'UNCALIBRATED'
+      ? 'uncalibrated'
+      : reading?.quality?.ph === 'NOISY'
+        ? 'noisy'
+        : isPhValid
+          ? 'reliable'
+          : 'invalid';
 
   const phEvidence: SensorEvidence = {
     metric: 'ph',
     label: 'Solution pH',
-    current: currentPh,
-    previous: prevPh,
-    baseline: (target.phMin + target.phMax) / 2,
+    current: phCurrent,
     delta: phDelta,
     unit: 'pH',
     trend: phTrend,
-    hasAnomaly: hasPhAnomaly,
-    anomalySeverity: (currentPh !== undefined && (currentPh < target.phMin - 0.6 || currentPh > target.phMax + 0.6)) ? 'critical' : (hasPhAnomaly ? 'warning' : 'nominal'),
-    anomalyDetails: isPhLow
-      ? `pH (${currentPh?.toFixed(2)}) is below minimum of ${target.phMin.toFixed(1)}`
-      : isPhHigh
-        ? `pH (${currentPh?.toFixed(2)}) is above ceiling of ${target.phMax.toFixed(1)}`
-        : undefined,
+    hasAnomaly: phHasAnomaly,
+    anomalySeverity: phSeverity,
+    anomalyDetails: phAnomalyDetails,
     timestamp,
-    availability: isPhValid ? sensorAvailability : 'unavailable',
+    availability: sensorAvailability,
     quality: phQualityState,
-    rawValue: reading?.rawPh ?? currentPh,
-    calibratedValue: currentPh,
+    rawValue: reading?.rawPh,
+    calibratedValue: phCurrent,
+    calibrationStatus: reading?.quality?.ph,
   };
 
-  if (currentPh !== undefined) {
+  if (phCurrent !== undefined) {
     evidenceList.push({
       source: 'sensor',
       type: 'sensor_reading',
-      label: 'Solution pH Telemetry',
-      value: currentPh,
+      label: 'Solution Acidity (pH)',
+      value: phCurrent,
       timestamp,
       confidence: isSimulation || phQualityState === 'uncalibrated' || phQualityState === 'noisy' ? 'moderate' : 'high',
       unit: 'pH',
@@ -167,51 +167,58 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
     });
   }
 
-  // TDS Sensor
-  const currentTds = isSensorAvailable && isTdsValid && reading ? reading.tds : undefined;
-  const prevTds = prevReading ? prevReading.tds : undefined;
-  const tdsDelta = currentTds !== undefined && prevTds !== undefined ? parseFloat((currentTds - prevTds).toFixed(1)) : undefined;
+  // --- TDS Evidence ---
+  const tdsCurrent = isTdsValid ? reading?.tds : undefined;
+  let tdsHasAnomaly = false;
+  let tdsSeverity: SensorEvidence['anomalySeverity'] = 'nominal';
+  let tdsAnomalyDetails = '';
 
-  let tdsTrend: SensorEvidence['trend'] = 'insufficient_data';
-  if (tdsDelta !== undefined) {
-    if (tdsDelta > 30) tdsTrend = 'rising';
-    else if (tdsDelta < -30) tdsTrend = 'falling';
-    else tdsTrend = 'stable';
+  if (tdsCurrent !== undefined) {
+    if (tdsCurrent < SENSOR_THRESHOLDS.tds.criticalMin || tdsCurrent > SENSOR_THRESHOLDS.tds.criticalMax) {
+      tdsHasAnomaly = true;
+      tdsSeverity = 'critical';
+      tdsAnomalyDetails = `Nutrient TDS ${Math.round(tdsCurrent)} PPM is in critical danger zone (${SENSOR_THRESHOLDS.tds.criticalMin}-${SENSOR_THRESHOLDS.tds.criticalMax} PPM).`;
+    } else if (tdsCurrent < target.tdsMin || tdsCurrent > target.tdsMax) {
+      tdsHasAnomaly = true;
+      tdsSeverity = 'warning';
+      tdsAnomalyDetails = `Nutrient TDS ${Math.round(tdsCurrent)} PPM drifted outside target range (${target.tdsMin}-${target.tdsMax} PPM).`;
+    }
   }
 
-  const isTdsLow = currentTds !== undefined && currentTds < target.tdsMin;
-  const isTdsHigh = currentTds !== undefined && currentTds > target.tdsMax;
-  const hasTdsAnomaly = isTdsLow || isTdsHigh;
+  const tdsQualityState: SensorEvidence['quality'] = !isSensorAvailable
+    ? 'stale'
+    : reading?.quality?.tds === 'UNCALIBRATED'
+      ? 'uncalibrated'
+      : reading?.quality?.tds === 'NOISY'
+        ? 'noisy'
+        : isTdsValid
+          ? 'reliable'
+          : 'invalid';
 
   const tdsEvidence: SensorEvidence = {
     metric: 'tds',
-    label: 'Nutrient TDS Concentration',
-    current: currentTds,
-    previous: prevTds,
-    baseline: (target.tdsMin + target.tdsMax) / 2,
+    label: 'Nutrient Concentration (TDS)',
+    current: tdsCurrent,
     delta: tdsDelta,
     unit: 'PPM',
     trend: tdsTrend,
-    hasAnomaly: hasTdsAnomaly,
-    anomalySeverity: (currentTds !== undefined && (currentTds < target.tdsMin - 300 || currentTds > target.tdsMax + 400)) ? 'critical' : (hasTdsAnomaly ? 'warning' : 'nominal'),
-    anomalyDetails: isTdsLow
-      ? `TDS (${Math.round(currentTds || 0)} PPM) is below target ${target.tdsMin} PPM`
-      : isTdsHigh
-        ? `TDS (${Math.round(currentTds || 0)} PPM) exceeds safe limit ${target.tdsMax} PPM`
-        : undefined,
+    hasAnomaly: tdsHasAnomaly,
+    anomalySeverity: tdsSeverity,
+    anomalyDetails: tdsAnomalyDetails,
     timestamp,
-    availability: isTdsValid ? sensorAvailability : 'unavailable',
+    availability: sensorAvailability,
     quality: tdsQualityState,
-    rawValue: reading?.rawTds ?? currentTds,
-    calibratedValue: currentTds,
+    rawValue: reading?.rawTds,
+    calibratedValue: tdsCurrent,
+    calibrationStatus: reading?.quality?.tds,
   };
 
-  if (currentTds !== undefined) {
+  if (tdsCurrent !== undefined) {
     evidenceList.push({
       source: 'sensor',
       type: 'sensor_reading',
-      label: 'Nutrient TDS Telemetry',
-      value: currentTds,
+      label: 'Nutrient Concentration (TDS)',
+      value: tdsCurrent,
       timestamp,
       confidence: isSimulation || tdsQualityState === 'uncalibrated' || tdsQualityState === 'noisy' ? 'moderate' : 'high',
       unit: 'PPM',
@@ -220,51 +227,50 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
     });
   }
 
-  // Water Level Sensor
-  const currentWater = isSensorAvailable && isWaterValid && reading ? reading.waterLevel : undefined;
-  const prevWater = prevReading ? prevReading.waterLevel : undefined;
-  const waterDelta = currentWater !== undefined && prevWater !== undefined ? parseFloat((currentWater - prevWater).toFixed(1)) : undefined;
+  // --- Water Level Evidence ---
+  const waterCurrent = isWaterValid ? reading?.waterLevel : undefined;
+  let waterHasAnomaly = false;
+  let waterSeverity: SensorEvidence['anomalySeverity'] = 'nominal';
+  let waterAnomalyDetails = '';
 
-  let waterTrend: SensorEvidence['trend'] = 'insufficient_data';
-  if (waterDelta !== undefined) {
-    if (waterDelta > 2.0) waterTrend = 'rising';
-    else if (waterDelta < -2.0) waterTrend = 'falling';
-    else waterTrend = 'stable';
+  if (waterCurrent !== undefined) {
+    if (waterCurrent < SENSOR_THRESHOLDS.waterLevel.critical) {
+      waterHasAnomaly = true;
+      waterSeverity = 'critical';
+      waterAnomalyDetails = `Reservoir water level is critically low (${Math.round(waterCurrent)}%). Risk of pump running dry.`;
+    } else if (waterCurrent < target.idealWaterLevelMin) {
+      waterHasAnomaly = true;
+      waterSeverity = 'warning';
+      waterAnomalyDetails = `Reservoir water level (${Math.round(waterCurrent)}%) is below minimum target (${target.idealWaterLevelMin}%).`;
+    }
   }
 
-  const isWaterCritical = currentWater !== undefined && currentWater < SENSOR_THRESHOLDS.waterLevel.critical;
-  const isWaterWarning = currentWater !== undefined && currentWater < SENSOR_THRESHOLDS.waterLevel.warning;
-  const hasWaterAnomaly = isWaterCritical || isWaterWarning;
+  const isWaterCritical = waterSeverity === 'critical';
 
   const waterEvidence: SensorEvidence = {
     metric: 'waterLevel',
     label: 'Reservoir Water Level',
-    current: currentWater,
-    previous: prevWater,
-    baseline: 80,
+    current: waterCurrent,
     delta: waterDelta,
     unit: '%',
     trend: waterTrend,
-    hasAnomaly: hasWaterAnomaly,
-    anomalySeverity: isWaterCritical ? 'critical' : (isWaterWarning ? 'warning' : 'nominal'),
-    anomalyDetails: isWaterCritical
-      ? `Water level is critically low (${Math.round(currentWater || 0)}% capacity). Risk of dry-running.`
-      : isWaterWarning
-        ? `Water level is low (${Math.round(currentWater || 0)}% capacity). Refill suggested.`
-        : undefined,
+    hasAnomaly: waterHasAnomaly,
+    anomalySeverity: waterSeverity,
+    anomalyDetails: waterAnomalyDetails,
     timestamp,
-    availability: isWaterValid ? sensorAvailability : 'unavailable',
-    quality: waterQualityState,
-    rawValue: reading?.rawWaterLevel ?? currentWater,
-    calibratedValue: currentWater,
+    availability: sensorAvailability,
+    quality: isSensorAvailable && isWaterValid ? 'reliable' : (isSensorAvailable ? 'invalid' : 'stale'),
+    rawValue: reading?.distance,
+    calibratedValue: waterCurrent,
+    calibrationStatus: reading?.quality?.waterLevel,
   };
 
-  if (currentWater !== undefined) {
+  if (waterCurrent !== undefined) {
     evidenceList.push({
       source: 'sensor',
       type: 'sensor_reading',
-      label: 'Reservoir Level Telemetry',
-      value: currentWater,
+      label: 'Reservoir Level',
+      value: waterCurrent,
       timestamp,
       confidence: isSimulation ? 'moderate' : 'high',
       unit: '%',
@@ -274,36 +280,9 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
   }
 
   // ------------------------------------------------------------
-  // 2. CAMERA & VISUAL EVIDENCE NORMALIZATION (Presence, Species, Health)
+  // 2. SPECIES IDENTITY & PROFILE
   // ------------------------------------------------------------
-  const detection = inputs.detection;
-  const visualHealth = inputs.visualHealth;
   const crop = inputs.cropIdentity;
-
-  let presenceState: PlantPresenceState | 'NO_CAMERA' = 'NO_CAMERA';
-  let isPlantDetected = false;
-
-  if (isCameraAvailable && detection) {
-    presenceState = detection.state;
-    isPlantDetected = detection.isPlantDetected;
-
-    evidenceList.push({
-      source: 'camera',
-      type: 'plant_presence',
-      label: 'Computer Vision Presence',
-      value: detection.state,
-      timestamp,
-      confidence: detection.confidenceLevel === 'high' ? 'high' : (detection.confidenceLevel === 'medium' ? 'moderate' : 'low'),
-      plantId,
-      metadata: {
-        isPlantDetected: detection.isPlantDetected,
-        canopyCoveragePercent: detection.canopyCoveragePercent,
-        userMessage: detection.userMessage,
-      },
-    });
-  }
-
-  // Species Identification
   const isSpeciesIdentified = Boolean(
     crop &&
     crop.commonName &&
@@ -330,66 +309,6 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
     });
   }
 
-  // Visual Health Metrics
-  let visualHealthState: StructuredHealthState = 'UNKNOWN';
-  let visualHealthScore: number | undefined = undefined;
-  let chlorosisPercent: number | undefined = undefined;
-  let necroticPercent: number | undefined = undefined;
-  let canopyCoveragePercent: number | undefined = undefined;
-  let textureGradient: number | undefined = undefined;
-
-  if (isPlantDetected && visualHealth) {
-    visualHealthState = visualHealth.healthState;
-    visualHealthScore = visualHealth.visualHealthScore;
-    chlorosisPercent = visualHealth.chlorosisYellowPercent;
-    necroticPercent = visualHealth.necroticBrownPercent;
-    canopyCoveragePercent = visualHealth.canopyCoveragePercent;
-    textureGradient = visualHealth.avgTextureGradient;
-
-    evidenceList.push({
-      source: 'camera',
-      type: 'visual_health',
-      label: 'Foliar Health Analysis',
-      value: visualHealth.healthState,
-      timestamp,
-      confidence: visualHealth.qualitativeConfidence === 'high' ? 'high' : (visualHealth.qualitativeConfidence === 'moderate' ? 'moderate' : 'low'),
-      plantId,
-      metadata: {
-        score: visualHealth.visualHealthScore,
-        chlorosisYellowPercent: visualHealth.chlorosisYellowPercent,
-        necroticBrownPercent: visualHealth.necroticBrownPercent,
-        canopyCoveragePercent: visualHealth.canopyCoveragePercent,
-        avgTextureGradient: visualHealth.avgTextureGradient,
-      },
-    });
-
-    if (chlorosisPercent !== undefined && chlorosisPercent > 10.0) {
-      evidenceList.push({
-        source: 'camera',
-        type: 'visual_anomaly',
-        label: 'Foliar Chlorosis (Yellowing)',
-        value: chlorosisPercent,
-        timestamp,
-        confidence: 'high',
-        unit: '%',
-        plantId,
-      });
-    }
-
-    if (necroticPercent !== undefined && necroticPercent > 4.0) {
-      evidenceList.push({
-        source: 'camera',
-        type: 'visual_anomaly',
-        label: 'Foliar Necrosis (Browning)',
-        value: necroticPercent,
-        timestamp,
-        confidence: 'high',
-        unit: '%',
-        plantId,
-      });
-    }
-  }
-
   // ------------------------------------------------------------
   // 3. HISTORICAL CONTEXT & DELTA NORMALIZATION
   // ------------------------------------------------------------
@@ -397,7 +316,6 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
   const observationCount = observations.length;
   const hasHistoricalBaseline = observationCount >= 2;
 
-  let historicalVisualDelta: NormalizedEvidencePackage['historicalVisualDelta'] = null;
   let historicalSensorAssociation: NormalizedEvidencePackage['historicalSensorAssociation'] = null;
 
   if (hasHistoricalBaseline) {
@@ -405,37 +323,6 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
     const oldest = sorted[0];
     const newest = sorted[sorted.length - 1];
 
-    const oldCanopy = oldest.canopyCoveragePercent ?? 0;
-    const newCanopy = newest.canopyCoveragePercent ?? 0;
-    const canopyDelta = parseFloat((newCanopy - oldCanopy).toFixed(1));
-    const relativeCanopyChange = oldCanopy > 0
-      ? parseFloat((((newCanopy - oldCanopy) / oldCanopy) * 100).toFixed(1))
-      : 0;
-
-    const oldYellow = oldest.visualScoreBreakdown ? (100 - oldest.visualScoreBreakdown.colorConditionScore) : 0;
-    const newYellow = newest.visualScoreBreakdown ? (100 - newest.visualScoreBreakdown.colorConditionScore) : 0;
-    const chlorosisDelta = parseFloat((newYellow - oldYellow).toFixed(1));
-
-    historicalVisualDelta = {
-      canopyDelta,
-      relativeCanopyChange,
-      chlorosisDelta,
-      necrosisDelta: 0,
-    };
-
-    evidenceList.push({
-      source: 'history',
-      type: 'historical_change',
-      label: 'Longitudinal Canopy Change',
-      value: canopyDelta,
-      timestamp,
-      confidence: 'high',
-      unit: '%',
-      plantId,
-      metadata: { relativeCanopyChange, observationSpan: observationCount },
-    });
-
-    // Check temporal correlation: did water decrease while/before visual change?
     const oldWater = oldest.waterLevel ?? 80;
     const newWater = newest.waterLevel ?? 80;
     const waterDropOccurred = (oldWater - newWater) >= 5.0;
@@ -448,30 +335,29 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
     const newPh = newest.ph ?? 6.0;
     const phShiftOccurred = Math.abs(newPh - oldPh) >= 0.4;
 
-    const summaryParts: string[] = [];
-    if (waterDropOccurred) summaryParts.push('reservoir water level decreased');
-    if (nutrientShiftOccurred) summaryParts.push('nutrient TDS shifted');
-    if (phShiftOccurred) summaryParts.push('pH level shifted');
+    const notes: string[] = [];
+    if (waterDropOccurred) notes.push(`Water level decreased by ${(oldWater - newWater).toFixed(1)}%`);
+    if (nutrientShiftOccurred) notes.push(`TDS shifted by ${Math.abs(newTds - oldTds)} PPM`);
+    if (phShiftOccurred) notes.push(`pH drifted by ${Math.abs(newPh - oldPh).toFixed(2)}`);
 
-    if (summaryParts.length > 0) {
-      historicalSensorAssociation = {
-        waterDropOccurred,
-        nutrientShiftOccurred,
-        phShiftOccurred,
-        summary: `Prior to or during visual condition changes, ${summaryParts.join(' and ')}.`,
-      };
+    historicalSensorAssociation = {
+      waterDropOccurred,
+      nutrientShiftOccurred,
+      phShiftOccurred,
+      summary: notes.length > 0 ? notes.join('; ') : 'Environmental baseline stable across history',
+    };
+  }
 
-      evidenceList.push({
-        source: 'history',
-        type: 'trend',
-        label: 'Historical Environmental Shift',
-        value: historicalSensorAssociation.summary,
-        timestamp,
-        confidence: 'high',
-        plantId,
-        metadata: { waterDropOccurred, nutrientShiftOccurred, phShiftOccurred },
-      });
-    }
+  // Determine overall biological / health state from sensor equilibrium
+  let healthState: StructuredHealthState = 'UNKNOWN';
+  if (!isSensorAvailable) {
+    healthState = 'UNKNOWN';
+  } else if (phSeverity === 'critical' || tdsSeverity === 'critical' || waterSeverity === 'critical') {
+    healthState = 'CRITICAL';
+  } else if (phSeverity === 'warning' || tdsSeverity === 'warning' || waterSeverity === 'warning') {
+    healthState = 'ATTENTION';
+  } else {
+    healthState = 'HEALTHY';
   }
 
   return {
@@ -483,23 +369,14 @@ export function normalizePlantEvidence(inputs: RawEvidenceInputs): NormalizedEvi
       tds: tdsEvidence,
       waterLevel: waterEvidence,
     },
-    isCameraAvailable,
     isSensorAvailable,
     isSimulation,
-    presenceState,
-    isPlantDetected,
-    speciesName: isSpeciesIdentified && crop ? crop.commonName : undefined,
+    speciesName: crop?.commonName,
     speciesConfidence: crop?.confidence,
     isSpeciesIdentified,
-    visualHealthState,
-    visualHealthScore,
-    chlorosisPercent,
-    necroticPercent,
-    canopyCoveragePercent,
-    textureGradient,
+    healthState,
     hasHistoricalBaseline,
     observationCount,
-    historicalVisualDelta,
     historicalSensorAssociation,
     cropTargetProfile: target,
   };

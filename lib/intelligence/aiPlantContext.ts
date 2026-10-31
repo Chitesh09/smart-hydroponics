@@ -1,12 +1,10 @@
 // ============================================================
 // HydroSmart — AI Plant Structured Context Compiler
-// Phase 8 Single Source of Truth for Grounded Plant Interactions
+// Single Source of Truth for Grounded Telemetry Interactions
 // ============================================================
 
 import {
   PlantIdentity,
-  VisualHealthAnalysisResult,
-  PlantDetectionResult,
   EnvironmentalAssessment,
   MultimodalHealthAssessment,
   PlantGrowthMetrics,
@@ -17,8 +15,6 @@ import {
 
 export function buildStructuredPlantContext(
   cropIdentity: PlantIdentity,
-  latestVisualHealth: VisualHealthAnalysisResult | null,
-  latestDetection: PlantDetectionResult | null,
   currentPh: number | undefined,
   currentTds: number | undefined,
   currentWaterLevel: number | undefined,
@@ -32,11 +28,6 @@ export function buildStructuredPlantContext(
   observations: PlantObservation[]
 ): StructuredPlantContext {
   const timestamp = Date.now();
-
-  const visualIndicators = latestVisualHealth?.indicators
-    ? latestVisualHealth.indicators.map(i => i.label)
-    : [];
-
   const anomalies = multimodalAssessment.anomalies || [];
 
   return {
@@ -48,14 +39,6 @@ export function buildStructuredPlantContext(
       confidence: cropIdentity.confidence,
       growthStage: cropIdentity.growthStage || 'vegetative',
       daysMonitored: growthMetrics.daysMonitored,
-    },
-    visualState: {
-      healthScore: latestVisualHealth?.visualHealthScore,
-      healthState: latestVisualHealth?.healthState || 'unknown',
-      canopyCoveragePercent: latestDetection?.canopyCoveragePercent,
-      vegetationIndex: latestDetection?.vegetationIndex,
-      indicators: visualIndicators,
-      isPlantDetected: latestDetection?.isPlantDetected ?? false,
     },
     environment: {
       ph: currentPh,
@@ -76,7 +59,6 @@ export function buildStructuredPlantContext(
     },
     historical: {
       totalObservations: observations.length,
-      canopyGrowthDelta: growthMetrics.cumulativeGrowthDelta,
       longitudinalTrend: multimodalAssessment.trend,
       overallHealthScore: multimodalAssessment.overallScore,
       activeAnomalies: anomalies,

@@ -63,13 +63,13 @@ export function PlantProfileCard({
   const evidenceItems = [
     {
       id: 'species',
-      label: isKn ? 'ಸಸ್ಯ ಪ್ರಭೇದ ಗುರುತಿಸುವಿಕೆ' : 'Species Identity',
-      state: isIdentified ? (isKn ? 'ದೃಢೀಕರಿಸಲಾಗಿದೆ' : 'Identified') : (isKn ? 'ಬಾಕಿ ಇದೆ' : 'Pending'),
+      label: isKn ? 'ಸಸ್ಯ ಪ್ರಭೇದ' : 'Species Identity',
+      state: isIdentified ? (isKn ? 'ದೃಢೀಕರಿಸಲಾಗಿದೆ' : 'Configured') : (isKn ? 'ಬಾಕಿ ಇದೆ' : 'Pending'),
       status: isIdentified ? 'optimal' : 'neutral',
       supportingValue: isIdentified ? (profile.commonName || profile.species) : (isKn ? 'ವರ್ಗೀಕರಿಸದ' : 'Unclassified'),
       explanation: isIdentified
-        ? (profile.scientificName ? `Taxonomic rank: ${profile.scientificName}` : 'Optical foliage matching completed.')
-        : 'Awaiting camera capture or manual assignment.',
+        ? (profile.scientificName ? `Taxonomic rank: ${profile.scientificName}` : 'Active crop botanical profile configured.')
+        : 'Botanical profile pending setup.',
     },
     {
       id: 'baseline',
@@ -79,7 +79,7 @@ export function PlantProfileCard({
       supportingValue: profile.baseline ? `${totalObs} checkpoints` : 'Initial cycle',
       explanation: profile.baseline
         ? 'Reference parameters for pH, TDS, and water consumption active.'
-        : 'Accumulating initial observation data.',
+        : 'Accumulating initial telemetry observation data.',
     },
     {
       id: 'health',
@@ -87,15 +87,15 @@ export function PlantProfileCard({
       state: profile.currentHealthStatus ? String(profile.currentHealthStatus) : (isKn ? 'ಸ್ಥಿರ' : 'Stable'),
       status: profile.currentHealthStatus === 'HEALTHY' || !profile.currentHealthStatus ? 'optimal' : 'warning',
       supportingValue: profile.healthConfidence ? `${profile.healthConfidence} confidence` : 'Normal range',
-      explanation: 'Evaluated across multi-sensor readings and optical foliar checks.',
+      explanation: 'Evaluated across multi-sensor telemetry readings and target envelope.',
     },
     {
       id: 'growth',
-      label: isKn ? 'ಬೆಳವಣಿಗೆ ವಿಶ್ಲೇಷಣೆ' : 'Growth Analytics',
-      state: profile.growth?.latestCanopyCoverage !== undefined ? (isKn ? 'ಸಕ್ರಿಯ' : 'Active') : (isKn ? 'ಮಾಹಿತಿ ಇಲ್ಲ' : 'Awaiting data'),
-      status: profile.growth?.latestCanopyCoverage !== undefined ? 'optimal' : 'neutral',
-      supportingValue: profile.growth?.latestCanopyCoverage !== undefined ? `${profile.growth.latestCanopyCoverage}% canopy` : '--',
-      explanation: '2D optical foliage canopy coverage estimated from camera frame.',
+      label: isKn ? 'ಬೆಳವಣಿಗೆ ಹಂತ' : 'Lifecycle Stage',
+      state: isKn ? 'ಸಕ್ರಿಯ' : 'Active',
+      status: 'optimal',
+      supportingValue: `${ageDays} ${isKn ? 'ದಿನಗಳು' : 'days'}`,
+      explanation: 'Tracking developmental days and target envelope.',
     },
     {
       id: 'telemetry',
@@ -526,7 +526,7 @@ export function PlantProfileCard({
             }}
           >
             {profile.growth?.disclaimer ||
-              'METHODOLOGICAL NOTE: Foliage growth values represent 2D optical canopy surface area computed from camera vision frames. Values provide relative longitudinal tracking and do not claim physical wet/dry biomass weight.'}
+              'METHODOLOGICAL NOTE: Longitudinal monitoring is tracked against species cultivation benchmarks and root-zone sensor telemetry.'}
           </p>
         </div>
       )}

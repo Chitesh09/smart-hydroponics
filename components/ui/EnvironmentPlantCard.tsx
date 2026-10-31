@@ -36,14 +36,8 @@ function formatHumanLabel(raw: string, isKn: boolean): string {
   if (lower.includes('ph') || lower.includes('acidity')) {
     return isKn ? 'ದ್ರಾವಣದ ಆಮ್ಲೀಯತೆ (pH)' : 'Solution Acidity (pH)';
   }
-  if (lower.includes('visual') || lower.includes('health') || lower.includes('foliage')) {
-    return isKn ? 'ಎಲೆಗಳ ದೃಶ್ಯ ಆರೋಗ್ಯ' : 'Visual Foliage Health';
-  }
-  if (lower.includes('canopy') || lower.includes('area') || lower.includes('coverage')) {
-    return isKn ? 'ಎಲೆಗಳ ವ್ಯಾಪ್ತಿ ಪ್ರದೇಶ' : 'Canopy Coverage Area';
-  }
-  if (lower.includes('chlorosis') || lower.includes('yellow')) {
-    return isKn ? 'ಎಲೆಗಳ ಹಳದಿ ಬಣ್ಣ (ಕ್ಲೋರೋಸಿಸ್)' : 'Foliar Chlorosis Ratio';
+  if (lower.includes('health') || lower.includes('envelope') || lower.includes('stability')) {
+    return isKn ? 'ಪರಿಸರ ಆರೋಗ್ಯ ಸಮತೋಲನ' : 'Environmental Health Index';
   }
 
   // Fallback: title-case human string, stripping camelCase
@@ -71,7 +65,7 @@ export function EnvironmentPlantCard({
 
   // Human-readable labels
   const envMetricName = activeAssoc ? formatHumanLabel(activeAssoc.environmentMetric || activeAssoc.environmentLabel, isKn) : (isKn ? 'ಪರಿಸರ ಅಳತೆ' : 'Nutrient & Water Chemistry');
-  const plantMetricName = activeAssoc ? formatHumanLabel(activeAssoc.plantMetric || activeAssoc.plantLabel, isKn) : (isKn ? 'ಸಸ್ಯದ ಆರೋಗ್ಯ' : 'Visual Foliage Condition');
+  const plantMetricName = activeAssoc ? formatHumanLabel(activeAssoc.plantMetric || activeAssoc.plantLabel, isKn) : (isKn ? 'ಸಸ್ಯದ ಪರಿಸರ ಆರೋಗ್ಯ' : 'Environmental Health Index');
 
   return (
     <section

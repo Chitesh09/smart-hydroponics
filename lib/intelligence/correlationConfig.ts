@@ -2,8 +2,8 @@
  * HydroSmart — Phase 9: Environment ↔ Plant Correlation Intelligence Configuration
  * 
  * Centralized, configurable thresholds for detecting associations between
- * hydroponic environmental telemetry (pH, TDS, Water Level) and visual plant indicators
- * (Health Score, Canopy Coverage, Chlorosis, Necrosis).
+ * hydroponic environmental telemetry (pH, TDS, Water Level) and plant target
+ * health indicators (Environmental Health Score, Target Envelope Adherence, Solution Stability).
  * 
  * NOTE: All associations represent empirical co-movements and temporal correlations.
  * They describe observed patterns, NOT isolated biological proof of causality.
@@ -29,14 +29,6 @@ export interface CorrelationConfig {
   /** Candidate lag lookback windows in hours to test for delayed plant responses */
   lagWindowsHours: number[];
 
-  /** Optical quality gating parameters to avoid false correlations from blurry/unreliable frames */
-  opticalGating: {
-    /** Minimum plant presence confidence required to trust visual metrics */
-    minConfidence: number;
-    /** Minimum image sharpness score required */
-    minSharpness: number;
-  };
-
   /** Correlation coefficient magnitude thresholds (|r| or |rho|) */
   strengthThresholds: {
     strong: number;   // >= 0.70
@@ -50,9 +42,6 @@ export interface CorrelationConfig {
     tdsDeltaSignificant: number;
     waterLevelDeltaSignificant: number;
     healthScoreDeltaSignificant: number;
-    chlorosisDeltaSignificant: number;
-    necrosisDeltaSignificant: number;
-    canopyDeltaSignificant: number;
   };
 }
 
@@ -68,11 +57,6 @@ export const CORRELATION_CONFIG: CorrelationConfig = {
 
   lagWindowsHours: [6, 12, 24, 48],
 
-  opticalGating: {
-    minConfidence: 0.50,
-    minSharpness: 6.0,
-  },
-
   strengthThresholds: {
     strong: 0.70,
     moderate: 0.40,
@@ -84,8 +68,5 @@ export const CORRELATION_CONFIG: CorrelationConfig = {
     tdsDeltaSignificant: 80,
     waterLevelDeltaSignificant: 8.0,
     healthScoreDeltaSignificant: 5.0,
-    chlorosisDeltaSignificant: 2.0,
-    necrosisDeltaSignificant: 1.5,
-    canopyDeltaSignificant: 3.0,
   },
 };

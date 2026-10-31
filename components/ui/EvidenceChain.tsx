@@ -30,8 +30,8 @@ export function EvidenceChain({
   const getStageBadge = (stage: string) => {
     switch (stage) {
       case 'OBSERVATIONS':
-      case 'CAMERA OBSERVATION':
-        return 'OPTICAL';
+      case 'TELEMETRY SNAPSHOT':
+        return 'TELEMETRY';
       case 'ENVIRONMENT':
       case 'SENSOR OBSERVATION':
         return 'SENSORS';

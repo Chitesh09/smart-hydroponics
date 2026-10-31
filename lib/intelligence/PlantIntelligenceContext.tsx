@@ -2,29 +2,22 @@
 
 // ============================================================
 // HydroSmart — Plant Intelligence Context & State Provider
-// Integrated with Cloud Firestore Persistence & Scoped User Identity
+// Sensor-based closed-loop telemetry intelligence provider
 // ============================================================
 
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useESP32Serial } from '@/lib/esp32/ESP32SerialContext';
-import { useCamera } from '@/lib/camera/CameraContext';
-import { usePlantMonitor } from '@/lib/camera/usePlantMonitor';
-import { PlantDetectionResult } from '@/lib/vision/plantDetector';
-import { VisualHealthAnalysisResult } from '@/lib/vision/plantHealthAnalyzer';
 import {
   PlantObservation,
   PlantIdentity,
   PlantProfile,
-  PlantCandidate,
-  PlantIdentificationResponse,
   EnvironmentalAssessment,
   PlantHealthReport,
   AnomalyReport,
   RecommendationItem,
   DemoScenario,
   MultimodalHealthAssessment,
-  CameraHealthInput,
   ESP32HealthInput,
   HistoricalHealthInput,
   PlantGrowthMetrics,
@@ -53,10 +46,6 @@ import {
   acknowledgeStoredAlert,
 } from './alertStore';
 import { CloudSyncStatus } from '@/lib/firebase/types';
-import {
-  PlantConditionAssessment,
-  evaluatePlantCondition,
-} from './plantConditionAssessment';
 
 import {
   DEFAULT_CROP_PROFILE,
@@ -64,7 +53,6 @@ import {
   generateHealthReport
 } from './healthScore';
 import { detectEnvironmentalAnomalies } from './anomalyDetection';
-import { identifyPlant } from './plantIdentification';
 import { multimodalHealthEngine } from './multimodalEngine';
 import { runMultimodalPlantReasoning } from './multimodalReasoningEngine';
 import {
@@ -111,20 +99,11 @@ interface PlantIntelligenceContextType {
   setPlantProfile: React.Dispatch<React.SetStateAction<PlantProfile>>;
   observations: PlantObservation[];
   latestObservation: PlantObservation | null;
-  latestDetection: PlantDetectionResult | null;
-  latestVisualHealth: VisualHealthAnalysisResult | null;
   farmerSemanticState: FarmerSemanticState;
   language: SupportedLanguageCode;
   setLanguage: (lang: SupportedLanguageCode) => void;
   userMode: AssistantMode;
   setUserMode: (mode: AssistantMode) => void;
-  isScanning: boolean;
-  setIsScanning: (scanning: boolean) => void;
-  analyzeNow: () => { detection: PlantDetectionResult; health: VisualHealthAnalysisResult } | null;
-  identificationResult: PlantIdentificationResponse | null;
-  isIdentifying: boolean;
-  identifyCurrentPlant: () => Promise<PlantIdentificationResponse | null>;
-  applyIdentifiedSpecies: (candidate: PlantCandidate, imageRef?: string) => void;
   environmentalAssessment: EnvironmentalAssessment;
   healthReport: PlantHealthReport;
   multimodalAssessment: MultimodalHealthAssessment;
@@ -159,7 +138,6 @@ interface PlantIntelligenceContextType {
   activeAlerts: PlantAlert[];
   dismissAlert: (alertId: string) => void;
   acknowledgeAlert: (alertId: string) => void;
-  plantCondition: PlantConditionAssessment;
 }
 
 const PlantIntelligenceContext = createContext<PlantIntelligenceContextType | undefined>(undefined);
@@ -167,8 +145,6 @@ const PlantIntelligenceContext = createContext<PlantIntelligenceContextType | un
 export function PlantIntelligenceProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
   const { mode, isStale, latestReading, history: sensorHistory } = useESP32Serial();
-  const { status: cameraStatus, captureFrame, videoRef } = useCamera();
-  const { latestDetection, latestVisualHealth, isScanning, setIsScanning, analyzeNow } = usePlantMonitor();
 
   // Persistent Plant Profile State
   const [plantProfile, setPlantProfileState] = useState<PlantProfile>(() => getStoredPlantProfile());
@@ -192,11 +168,11 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     const isIdentified = Boolean(prof.commonName || prof.species);
     return {
       plantId: prof.plantId,
-      cropKey: isIdentified ? (prof.commonName || prof.species)!.toLowerCase().replace(/\s+/g, '_') : 'unclassified_plant',
-      commonName: isIdentified ? (prof.commonName || prof.species)! : 'Plant',
-      scientificName: prof.scientificName || (isIdentified ? undefined : 'Identification pending'),
-      family: prof.family || (isIdentified ? undefined : 'Unclassified'),
-      confidence: prof.speciesConfidence,
+      cropKey: isIdentified ? (prof.commonName || prof.species)!.toLowerCase().replace(/\s+/g, '_') : 'butterhead_lettuce',
+      commonName: isIdentified ? (prof.commonName || prof.species)! : 'Butterhead Lettuce',
+      scientificName: prof.scientificName || 'Lactuca sativa',
+      family: prof.family || 'Asteraceae',
+      confidence: prof.speciesConfidence ?? 95,
       plantedTimestamp: prof.createdAt,
       growthStage: prof.growthStage || 'vegetative',
       targetProfile: prof.targetProfile || DEFAULT_CROP_PROFILE,
@@ -206,11 +182,11 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
   const setCropIdentity = useCallback((updater: React.SetStateAction<PlantIdentity>) => {
     setCropIdentityState(prev => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      const isIdentified = Boolean(next.commonName && next.commonName !== 'Plant' && next.commonName !== 'Unknown Plant');
+      const isIdentified = Boolean(next.commonName && next.commonName !== 'Plant');
       setPlantProfile(p => ({
         ...p,
-        commonName: isIdentified ? next.commonName : undefined,
-        species: isIdentified ? next.commonName : undefined,
+        commonName: isIdentified ? next.commonName : 'Butterhead Lettuce',
+        species: isIdentified ? next.commonName : 'Butterhead Lettuce',
         scientificName: next.scientificName,
         family: next.family,
         speciesConfidence: next.confidence,
@@ -220,11 +196,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       return next;
     });
   }, [setPlantProfile]);
-
-  // Identification State
-  const [identificationResult, setIdentificationResult] = useState<PlantIdentificationResponse | null>(null);
-  const [isIdentifying, setIsIdentifying] = useState<boolean>(false);
-  const recentSpeciesScansRef = useRef<Array<{ cropKey: string; commonName: string; confidence: number; timestamp: number }>>([]);
 
   // User Experience Mode State ('farmer' by default)
   const [userMode, setUserModeState] = useState<AssistantMode>('farmer');
@@ -264,7 +235,7 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     }
   }, []);
 
-  // Multimodal Observation History (loaded from Firestore or local fallback)
+  // Observation History (loaded from Firestore or local fallback)
   const [observations, setObservations] = useState<PlantObservation[]>(() => getStoredObservations());
   const [activeScenario, setActiveScenarioState] = useState<DemoScenario>('healthy');
 
@@ -287,7 +258,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     setStoredAlerts(updated);
   }, [plantProfile.plantId]);
 
-
   // AI Plant Conversation Thread
   const [aiMessages, setAiMessages] = useState<AIPlantMessage[]>(() => [
     {
@@ -295,10 +265,13 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       sender: 'plant',
       text: 'Hello grower! I am your monitored hydroponic plant assistant. Ask me how I am feeling, about my nutrient solution, water level, or future trend forecasts!',
       timestamp: Date.now(),
-      epistemicBadges: ['measured_fact', 'visual_observation'],
+      epistemicBadges: ['measured_fact'],
     },
   ]);
   const [isAILoading, setIsAILoading] = useState<boolean>(false);
+
+  // Reasoning History State
+  const [reasoningHistory, setReasoningHistory] = useState<PlantReasoningEvent[]>([]);
 
   // Synchronize Cloud Firestore Observations & Execute Safe One-Time Migration
   useEffect(() => {
@@ -311,7 +284,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
         setReasoningHistory([]);
         setStoredAlerts([]);
         clearMemoryObservationCache();
-        // Execute local migration and hydrate local database state
         executeSafeLocalStorageMigration(null, farmId, stationId, plantProfile.plantId).catch(() => {});
         getReasoningHistory(null, farmId, stationId, plantProfile.plantId).then(history => {
           if (!isCancelled && history && history.length > 0) {
@@ -323,7 +295,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
 
       setSyncStatus('syncing');
       try {
-        // 1. Ensure user's Farm -> Station -> Plant documents exist
         const hierarchy = await ensureDefaultHierarchy(currentUser.uid, cropIdentity.commonName);
         if (isCancelled) return;
 
@@ -332,7 +303,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
         setPlantIdState(hierarchy.plantId);
         setPlantProfile(prev => ({ ...prev, plantId: hierarchy.plantId }));
 
-        // 2. Perform safe one-time migration of any legacy localStorage data
         await executeSafeLocalStorageMigration(
           currentUser.uid,
           hierarchy.farmId,
@@ -340,7 +310,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
           hierarchy.plantId
         );
 
-        // 3. Fetch authenticated observation history from Firestore
         const cloudObservations = await fetchObservationsFromCloud(
           currentUser.uid,
           hierarchy.farmId,
@@ -348,7 +317,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
           hierarchy.plantId
         );
 
-        // 4. Hydrate reasoning history from database
         const persistedReasoning = await getReasoningHistory(
           currentUser.uid,
           hierarchy.farmId,
@@ -356,7 +324,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
           hierarchy.plantId
         );
 
-        // 5. Hydrate alerts from database
         const persistedAlerts = await getDbAlerts(
           currentUser.uid,
           hierarchy.farmId,
@@ -432,27 +399,11 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
 
   // 4. Overall Health Assessment
   const healthReport = useMemo(() => {
-    const visualScore = latestVisualHealth && latestVisualHealth.healthState !== 'UNKNOWN' && (latestVisualHealth.healthState as string) !== 'unknown'
-      ? latestVisualHealth.visualHealthScore
-      : undefined;
-    return generateHealthReport(environmentalAssessment, visualScore);
-  }, [environmentalAssessment, latestVisualHealth]);
+    return generateHealthReport(environmentalAssessment);
+  }, [environmentalAssessment]);
 
-  // 5. Multimodal Health Engine
+  // 5. Multimodal Health Engine (Sensor & History Grounded)
   const multimodalAssessment = useMemo(() => {
-    const cameraInput: CameraHealthInput = {
-      isPlantDetected: latestDetection?.isPlantDetected,
-      speciesName: cropIdentity.commonName,
-      speciesConfidence: cropIdentity.confidence,
-      visualHealthScore: latestVisualHealth?.visualHealthScore,
-      visualHealthState: latestVisualHealth?.healthState,
-      canopyCoveragePercent: latestDetection?.canopyCoveragePercent,
-      vegetationIndex: latestDetection?.vegetationIndex,
-      chlorosisYellowPercent: latestVisualHealth?.chlorosisYellowPercent,
-      necroticBrownPercent: latestVisualHealth?.necroticBrownPercent,
-      indicators: latestVisualHealth?.indicators,
-    };
-
     const esp32Input: ESP32HealthInput = {
       ph: currentPh,
       tds: currentTds,
@@ -467,30 +418,25 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     };
 
     return multimodalHealthEngine(
-      cameraInput,
       esp32Input,
       historicalInput,
       cropIdentity.targetProfile
     );
   }, [
-    latestDetection,
-    latestVisualHealth,
-    cropIdentity,
     currentPh,
     currentTds,
     currentWaterLevel,
     currentDistance,
     isStale,
     mode,
-    observations
+    observations,
+    cropIdentity.targetProfile
   ]);
 
-  // 5B. Multimodal Plant Reasoning Engine
+  // 5B. Closed-Loop Plant Reasoning Engine
   const latestReasoningEvent = useMemo(() => {
     return runMultimodalPlantReasoning({
       plantId: plantProfile.plantId,
-      detection: latestDetection,
-      visualHealth: latestVisualHealth,
       cropIdentity,
       sensorReading: latestReading,
       sensorHistory,
@@ -498,22 +444,16 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       cropTargetProfile: cropIdentity.targetProfile,
       telemetryMode: mode,
       isTelemetryStale: isStale,
-      isCameraActive: cameraStatus === 'connected',
     });
   }, [
     plantProfile.plantId,
-    latestDetection,
-    latestVisualHealth,
     cropIdentity,
     latestReading,
     sensorHistory,
     observations,
     mode,
     isStale,
-    cameraStatus,
   ]);
-
-  const [reasoningHistory, setReasoningHistory] = useState<PlantReasoningEvent[]>([]);
 
   useEffect(() => {
     if (!latestReasoningEvent) return;
@@ -600,8 +540,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
   const structuredPlantContext = useMemo(() => {
     return buildStructuredPlantContext(
       cropIdentity,
-      latestVisualHealth,
-      latestDetection,
       currentPh,
       currentTds,
       currentWaterLevel,
@@ -616,8 +554,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     );
   }, [
     cropIdentity,
-    latestVisualHealth,
-    latestDetection,
     currentPh,
     currentTds,
     currentWaterLevel,
@@ -681,234 +617,37 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     ]);
   }, [cropIdentity.commonName]);
 
-  // Apply identified candidate as active crop profile
-  const applyIdentifiedSpecies = useCallback((candidate: PlantCandidate, imageRef?: string) => {
-    const now = Date.now();
-    // 1. Update persistent plantProfile while strictly preserving the stable plantId
-    setPlantProfile(prev => ({
-      ...prev,
-      species: candidate.commonName,
-      commonName: candidate.commonName,
-      scientificName: candidate.scientificName,
-      family: candidate.family,
-      speciesConfidence: candidate.confidence,
-      identifiedAt: now,
-      modelVersion: 'hydrosmart-plant-classifier-v1',
-      lastObservedAt: now,
-      targetProfile: candidate.targetProfile,
-    }));
-
-    // 2. Update reactive cropIdentity
-    setCropIdentityState({
-      plantId: plantProfile.plantId,
-      cropKey: candidate.id,
-      commonName: candidate.commonName,
-      scientificName: candidate.scientificName,
-      family: candidate.family,
-      confidence: candidate.confidence,
-      identificationTimestamp: now,
-      imageReference: imageRef || identificationResult?.imageReference,
-      plantedTimestamp: plantProfile.createdAt,
-      growthStage: 'vegetative',
-      targetProfile: candidate.targetProfile,
-    });
-  }, [identificationResult, plantProfile.plantId, plantProfile.createdAt, setPlantProfile]);
-
-  // Identify plant from current camera frame
-  const identifyCurrentPlant = useCallback(async (): Promise<PlantIdentificationResponse | null> => {
-    // Gate 1: Check plant presence
-    if (!latestDetection || !latestDetection.isPlantDetected || latestDetection.state === 'NO_PLANT_DETECTED') {
-      const guidanceMessage = latestDetection?.userMessage || 'No plant detected in camera frame. Position a plant clearly within the camera view before identifying.';
-      const noPlantResp: PlantIdentificationResponse = {
-        status: 'no_plant_detected',
-        rankedCandidates: [],
-        overallConfidence: 0,
-        confidenceLevel: 'uncertain',
-        guidanceMessage,
-        timestamp: Date.now(),
-      };
-      setIdentificationResult(noPlantResp);
-      return noPlantResp;
-    }
-
-    // Gate 2: Optical scan readiness
-    if (latestDetection.state === 'SCAN_NOT_READY') {
-      const guidanceMessage = latestDetection.userMessage || 'Camera view is blurry or lighting is poor. Adjust camera before identifying.';
-      const notReadyResp: PlantIdentificationResponse = {
-        status: 'scan_not_ready',
-        rankedCandidates: [],
-        overallConfidence: 0,
-        confidenceLevel: 'uncertain',
-        guidanceMessage,
-        timestamp: Date.now(),
-      };
-      setIdentificationResult(notReadyResp);
-      return notReadyResp;
-    }
-
-    // Gate 3: Low confidence presence
-    if (latestDetection.state === 'LOW_CONFIDENCE') {
-      const guidanceMessage = latestDetection.userMessage || 'Plant appears small or distant. Move camera closer before identifying.';
-      const lowConfResp: PlantIdentificationResponse = {
-        status: 'low_confidence',
-        rankedCandidates: [],
-        overallConfidence: 0,
-        confidenceLevel: 'uncertain',
-        guidanceMessage,
-        timestamp: Date.now(),
-      };
-      setIdentificationResult(lowConfResp);
-      return lowConfResp;
-    }
-
-    let sourceInput: HTMLVideoElement | string | null = null;
-    if (videoRef?.current) {
-      sourceInput = videoRef.current;
-    } else {
-      sourceInput = captureFrame();
-    }
-    if (!sourceInput) return null;
-
-    setIsIdentifying(true);
-    try {
-      const response = await identifyPlant(sourceInput, {
-        boundingBox: latestDetection?.boundingBox
-      });
-      setIdentificationResult(response);
-
-      // Temporal voting consistency
-      if (response.status === 'success' && response.primaryCandidate) {
-        const now = Date.now();
-        const candidate = response.primaryCandidate;
-
-        recentSpeciesScansRef.current.push({
-          cropKey: candidate.id,
-          commonName: candidate.commonName,
-          confidence: candidate.confidence,
-          timestamp: now
-        });
-        recentSpeciesScansRef.current = recentSpeciesScansRef.current
-          .filter((s: { timestamp: number }) => now - s.timestamp < 300000)
-          .slice(-5);
-
-        const recent = recentSpeciesScansRef.current;
-        const matchingVotes = recent.filter((s: { cropKey: string }) => s.cropKey === candidate.id).length;
-
-        const isCurrentlyUnclassified =
-          !plantProfile.species ||
-          plantProfile.species === 'Unknown Plant' ||
-          plantProfile.species === 'Plant';
-
-        if (matchingVotes >= 2 || candidate.confidence >= 80 || isCurrentlyUnclassified) {
-          applyIdentifiedSpecies(candidate, response.imageReference);
-        }
-      }
-
-      return response;
-    } catch (err) {
-      console.error('[PlantIntelligence] Identification error:', err);
-      const errorResp: PlantIdentificationResponse = {
-        status: 'error',
-        rankedCandidates: [],
-        overallConfidence: 0,
-        confidenceLevel: 'uncertain',
-        guidanceMessage: 'An error occurred during botanical identification.',
-        timestamp: Date.now(),
-      };
-      setIdentificationResult(errorResp);
-      return errorResp;
-    } finally {
-      setIsIdentifying(false);
-    }
-  }, [captureFrame, latestDetection, videoRef, plantProfile.species, applyIdentifiedSpecies]);
-
-  // Capture Current Webcam Frame + Telemetry to Save an Observation
+  // Capture Current Sensor Telemetry Snapshot to Save an Observation
   const captureAndObserve = useCallback((): PlantObservation | null => {
-    const scan = analyzeNow();
-    const detection = scan?.detection;
-    const visualHealth = scan?.health;
     const now = Date.now();
-
-    // Gate 1: Check plant presence and scan readiness
-    if (
-      !detection ||
-      !detection.isPlantDetected ||
-      detection.state === 'NO_PLANT_DETECTED' ||
-      detection.state === 'SCAN_NOT_READY'
-    ) {
-      console.warn('[PlantIntelligence] Observation rejected: No plant detected or scan not ready in frame.');
-      return null;
-    }
-
-    // Gate 2: Check confidence (LOW_CONFIDENCE flags tentative observation without confident health score)
-    const isLowConfidence =
-      detection.state === 'LOW_CONFIDENCE' ||
-      (detection.confidence !== undefined && detection.confidence < 45) ||
-      (detection.plantPresenceScore !== undefined && detection.plantPresenceScore < 45);
-
-    const snapshot = captureFrame();
-
-    const isVisualAnomaly = visualHealth
-      ? visualHealth.healthState === 'ATTENTION' ||
-        visualHealth.healthState === 'CRITICAL' ||
-        (visualHealth.healthState as string) === 'possible_anomaly' ||
-        (visualHealth.healthState as string) === 'significant_anomaly'
-      : false;
-
     const source: 'esp32' | 'simulation' = mode === 'real' ? 'esp32' : 'simulation';
-
-    const isSpeciesIdentified = cropIdentity.commonName !== 'Plant' &&
-      cropIdentity.commonName !== 'Unknown Plant' &&
-      cropIdentity.cropKey !== 'unknown_plant' &&
-      cropIdentity.cropKey !== 'unclassified_plant';
 
     const newObservation: PlantObservation = {
       id: `obs_${now}_${Math.random().toString(36).substring(2, 7)}`,
       plantId: plantProfile.plantId,
       timestamp: now,
-      imageReference: snapshot || undefined,
-      cameraActive: cameraStatus === 'connected',
-      isPlantDetected: true,
-      plantDetectionConfidence: detection.confidence,
-      canopyCoveragePercent: detection.canopyCoveragePercent,
-      vegetationIndex: detection.vegetationIndex,
-      visualHealthScore: isLowConfidence ? undefined : visualHealth?.visualHealthScore,
-      visualHealthState: isLowConfidence ? 'UNKNOWN' : (visualHealth?.healthState || 'UNKNOWN'),
-      visualScoreBreakdown: isLowConfidence ? undefined : visualHealth?.breakdown,
-      visualIndicators: visualHealth?.indicators.map(i => i.label),
-      healthConfidence: isLowConfidence ? 'low' : (visualHealth?.qualitativeConfidence || 'moderate'),
-      baselineDeltas: visualHealth?.baselineDeltas || null,
       ph: currentPh,
       tds: currentTds,
       waterLevel: currentWaterLevel,
       distance: currentDistance,
       telemetryMode: mode,
       isTelemetryStale: isStale,
-      plantSpecies: isSpeciesIdentified ? cropIdentity.commonName : undefined,
+      plantSpecies: cropIdentity.commonName,
       speciesConfidence: cropIdentity.confidence,
       environmentalHealthScore: environmentalAssessment.compositeEnvironmentalScore,
-      overallHealthScore: isLowConfidence ? 70 : multimodalAssessment.overallScore,
-      multimodalAssessment: isLowConfidence ? undefined : multimodalAssessment,
-      anomalyDetected: activeAnomalies.length > 0 || isVisualAnomaly || statisticalAnomalies.some(a => a.isAnomaly),
+      overallHealthScore: multimodalAssessment.overallScore,
+      healthStatus: multimodalAssessment.overallHealthState === 'critical' ? 'CRITICAL' : multimodalAssessment.overallHealthState === 'warning' ? 'ATTENTION' : 'STABLE',
+      anomalyDetected: activeAnomalies.length > 0 || statisticalAnomalies.some(a => a.isAnomaly),
       activeAnomalies: activeAnomalies.map(a => a.title),
       recommendations: activeRecommendations.map(r => r.title),
       reasoningEvent: latestReasoningEvent || undefined,
     };
 
-    // Update plant profile observation counter, recency, and structured health status
-    const effectiveHealthStatus = isLowConfidence
-      ? 'UNKNOWN'
-      : (visualHealth?.healthState || 'STABLE');
-
     setPlantProfile(prev => ({
       ...prev,
       observationCount: prev.observationCount + 1,
       lastObservedAt: now,
-      currentHealthStatus: effectiveHealthStatus,
-      lastVisualAssessment: visualHealth || undefined,
-      lastVisualAssessmentAt: now,
-      healthConfidence: isLowConfidence ? 'low' : (visualHealth?.qualitativeConfidence || 'moderate'),
-      activeAnomaly: visualHealth?.indicators.find(i => i.severity === 'critical' || i.severity === 'warning')?.label,
+      currentHealthStatus: newObservation.healthStatus || 'STABLE',
     }));
 
     if (currentUser?.uid) {
@@ -932,9 +671,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
 
     return newObservation;
   }, [
-    analyzeNow,
-    captureFrame,
-    cameraStatus,
     currentPh,
     currentTds,
     currentWaterLevel,
@@ -942,7 +678,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     mode,
     isStale,
     cropIdentity.commonName,
-    cropIdentity.cropKey,
     cropIdentity.confidence,
     environmentalAssessment.compositeEnvironmentalScore,
     multimodalAssessment,
@@ -977,10 +712,7 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       latestReading,
       environmentalAssessment,
       multimodalAssessment,
-      latestDetection,
-      latestVisualHealth,
       activeAnomalies,
-      isCameraActive: cameraStatus === 'connected',
       language,
     });
   }, [
@@ -988,10 +720,7 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     isStale,
     environmentalAssessment,
     multimodalAssessment,
-    latestDetection,
-    latestVisualHealth,
     activeAnomalies,
-    cameraStatus,
     language
   ]);
 
@@ -1008,11 +737,8 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       storedProfile: plantProfile,
       observations,
       latestReading,
-      latestDetection,
-      latestVisualHealth,
       latestReasoningEvent,
       whatChangedSummary,
-      isCameraActive: cameraStatus === 'connected',
       isTelemetryStale: isStale,
       telemetryMode: mode,
     });
@@ -1020,11 +746,8 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     plantProfile,
     observations,
     latestReading,
-    latestDetection,
-    latestVisualHealth,
     latestReasoningEvent,
     whatChangedSummary,
-    cameraStatus,
     isStale,
     mode,
   ]);
@@ -1047,13 +770,10 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       plantId: plantProfile.plantId,
       observations,
       latestObservation: observations.length > 0 ? observations[0] : null,
-      latestDetection,
-      latestVisualHealth,
       latestReading,
       sensorHistory,
       isTelemetryStale: isStale,
       telemetryMode: mode,
-      isCameraActive: cameraStatus === 'connected',
       plantProfile,
       cropProfile: cropIdentity.targetProfile,
       latestReasoningEvent,
@@ -1062,7 +782,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       storedAlerts,
     });
 
-    // Automatically synchronize updated alerts to persistent store
     saveStoredAlerts(plantProfile.plantId, [
       ...summary.activeAlerts,
       ...summary.dismissedAlerts,
@@ -1073,13 +792,10 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
   }, [
     plantProfile,
     observations,
-    latestDetection,
-    latestVisualHealth,
     latestReading,
     sensorHistory,
     isStale,
     mode,
-    cameraStatus,
     cropIdentity.targetProfile,
     latestReasoningEvent,
     whatChangedSummary,
@@ -1115,7 +831,7 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
           dateString: new Date(assoc.timestamp).toLocaleDateString(),
           dayNumber,
           dayLabel: `Day ${dayNumber} · Environment Association`,
-          title: `${assoc.environmentLabel} Coincided with Visual Shift`,
+          title: `${assoc.environmentLabel} Coincided with Stability Shift`,
           description: assoc.summary,
           confidence: assoc.confidence === 'HIGH' ? 'HIGH' : assoc.confidence === 'MODERATE' ? 'MODERATE' : 'LOW',
           status: assoc.plantDirection === 'declined' ? 'warning' : 'optimal',
@@ -1124,7 +840,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
       }
     }
 
-    // Milestone injection for primary active URGENT alerts
     if (alertSummary.primaryAlert && alertSummary.primaryAlert.severity === 'URGENT') {
       const alert = alertSummary.primaryAlert;
       const dayNumber = Math.max(
@@ -1153,29 +868,6 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
     return baseMilestones.sort((a, b) => b.timestamp - a.timestamp);
   }, [observations, reasoningHistory, whatChangedSummary, plantProfile, correlationSummary, alertSummary]);
 
-  // Real-Time Plant Condition Assessment (Camera Visual Evidence + ESP32 Telemetry)
-  const plantCondition = useMemo(() => {
-    return evaluatePlantCondition({
-      detection: latestDetection,
-      visualHealth: latestVisualHealth,
-      telemetry: latestReading,
-      esp32Mode: mode,
-      isTelemetryStale: isStale,
-      isCameraActive: cameraStatus === 'connected',
-      language,
-      userMode,
-    });
-  }, [
-    latestDetection,
-    latestVisualHealth,
-    latestReading,
-    mode,
-    isStale,
-    cameraStatus,
-    language,
-    userMode,
-  ]);
-
   return (
     <PlantIntelligenceContext.Provider
       value={{
@@ -1185,20 +877,11 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
         setPlantProfile,
         observations,
         latestObservation,
-        latestDetection,
-        latestVisualHealth,
         farmerSemanticState,
         language,
         setLanguage,
         userMode,
         setUserMode,
-        isScanning,
-        setIsScanning,
-        analyzeNow,
-        identificationResult,
-        isIdentifying,
-        identifyCurrentPlant,
-        applyIdentifiedSpecies,
         environmentalAssessment,
         healthReport,
         multimodalAssessment,
@@ -1233,13 +916,11 @@ export function PlantIntelligenceProvider({ children }: { children: React.ReactN
         activeAlerts: alertSummary.activeAlerts,
         dismissAlert,
         acknowledgeAlert,
-        plantCondition,
       }}
     >
       {children}
     </PlantIntelligenceContext.Provider>
   );
-
 }
 
 export function usePlantIntelligence() {

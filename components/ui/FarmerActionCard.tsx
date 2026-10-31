@@ -28,11 +28,7 @@ export function FarmerActionCard({
   let badgeMarker = '✓';
 
   if (reasoningEvent) {
-    if (reasoningEvent.scenarioCode === 'NO_PLANT_DETECTED' || reasoningEvent.scenarioCode === 'POOR_IMAGE_QUALITY') {
-      cardVariant = 'unknown';
-      conditionLabel = isKn ? 'ಕ್ಯಾಮೆರಾ ಪರಿಶೀಲನೆ' : 'Camera Check';
-      badgeMarker = '?';
-    } else if (reasoningEvent.scenarioCode === 'SENSOR_UNAVAILABLE') {
+    if (reasoningEvent.scenarioCode === 'SENSOR_UNAVAILABLE') {
       cardVariant = 'attention';
       conditionLabel = isKn ? 'ಸೆನ್ಸರ್ ಪರಿಶೀಲನೆ' : 'Sensor Check';
       badgeMarker = '!';
@@ -71,11 +67,11 @@ export function FarmerActionCard({
 
   // Derive What's happening, Why, and What to do
   let whatsHappening = reasoningEvent?.farmerCopy?.observableSummary || (
-    isKn ? 'ನಿಮ್ಮ ಗಿಡ ಮತ್ತು ವ್ಯವಸ್ಥೆ ಸ್ಥಿರವಾಗಿದೆ.' : 'Environmental readings and biological parameters are stable.'
+    isKn ? 'ನಿಮ್ಮ ಗಿಡ ಮತ್ತು ವ್ಯವಸ್ಥೆ ಸ್ಥಿರವಾಗಿದೆ.' : 'Environmental readings and root-zone parameters are stable.'
   );
 
   let whyFactor = reasoningEvent?.farmerCopy?.whySummary || (
-    isKn ? 'ಸೆನ್ಸರ್ ಮತ್ತು ಕ್ಯಾಮೆರಾ ಸೂಚಕಗಳು ಸಾಮಾನ್ಯ ಮಟ್ಟದಲ್ಲಿವೆ.' : 'All streaming sensor values are within nominal operating ranges.'
+    isKn ? 'ಸೆನ್ಸರ್ ಸೂಚಕಗಳು ಸಾಮಾನ್ಯ ಮಟ್ಟದಲ್ಲಿವೆ.' : 'All streaming sensor values are within nominal operating ranges.'
   );
 
   let whatToDo = reasoningEvent?.farmerCopy?.farmerAction || (
@@ -88,13 +84,13 @@ export function FarmerActionCard({
     if (!hasSufficientData) {
       whatsHappening = isKn
         ? 'ಕ್ರಮವನ್ನು ಸೂಚಿಸಲು ಇನ್ನಷ್ಟು ಮಾಹಿತಿ ಬೇಕು.'
-        : 'Telemetry or optical data is currently insufficient for a confident assessment.';
+        : 'Telemetry data is currently insufficient for a confident assessment.';
       whyFactor = isKn
-        ? 'ಸೆನ್ಸರ್ ಸಂಪರ್ಕ ಅಥವಾ ಕ್ಯಾಮೆರಾ ಸಕ್ರಿಯವಾಗಿಲ್ಲ.'
-        : 'Hardware sensor link or camera feed is initializing or offline.';
+        ? 'ಸೆನ್ಸರ್ ಸಂಪರ್ಕ ಸಕ್ರಿಯವಾಗಿಲ್ಲ.'
+        : 'Hardware sensor link is offline or awaiting telemetry.';
       whatToDo = isKn
-        ? 'ಸೆನ್ಸರ್ ಸಂಪರ್ಕಿಸಿ ಅಥವಾ ಕ್ಯಾಮೆರಾ ಪ್ರಾರಂಭಿಸಿ.'
-        : 'Connect sensor hardware or start Dashboard camera to inspect plant growth.';
+        ? 'ESP32 ಸೆನ್ಸರ್ ಸಂಪರ್ಕಿಸಿ.'
+        : 'Connect ESP32 sensor hardware to stream live telemetry.';
     } else if (plantStatus === 'URGENT' || waterStatus === 'URGENT' || nutrientStatus === 'URGENT') {
       whatsHappening = isKn ? 'ವ್ಯವಸ್ಥೆಯಲ್ಲಿ ಗಂಭೀರ ವ್ಯತ್ಯಾಸ ಕಂಡುಬಂದಿದೆ.' : 'Critical deviation detected across biological parameters.';
       if (waterStatus === 'URGENT') {
@@ -439,8 +435,8 @@ export function FarmerActionCard({
           <span style={{ fontWeight: 800 }}>!</span>
           <span>
             {isKn
-              ? 'ಸೆನ್ಸರ್ ಮಾಹಿತಿ ಲಭ್ಯವಿಲ್ಲ — ಕ್ಯಾಮೆರಾ ತಪಾಸಣೆಯ ಆಧಾರದ ಮೇಲೆ ಮಾತ್ರ ಸಲಹೆ ನೀಡಲಾಗಿದೆ.'
-              : 'Sensor telemetry offline — assessments derived from visual optical inspection.'}
+              ? 'ಸೆನ್ಸರ್ ಮಾಹಿತಿ ಲಭ್ಯವಿಲ್ಲ — ದಯವಿಟ್ಟು ESP32 ಸ್ಟೇಷನ್ ಸಂಪರ್ಕಿಸಿ.'
+              : 'Sensor telemetry offline — please connect your ESP32 hardware station.'}
           </span>
         </div>
       )}

@@ -61,9 +61,9 @@ export interface FirestoreObservation {
   telemetryMode?: 'real' | 'simulation';
   isTelemetryStale?: boolean;
 
-  // Optical & Visual Health Metrics
+  // Legacy Optical & Visual Health Metrics (preserved for historical Firestore backward compatibility)
   cameraActive?: boolean;
-  plantDetected: boolean;
+  plantDetected?: boolean;
   plantDetectionConfidence?: number;
   canopyCoverage?: number;
   canopyCoveragePercent?: number;

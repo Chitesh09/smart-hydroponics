@@ -22,8 +22,6 @@ function getNaturalConfidence(confidence?: number, lang: string = 'en'): string 
 export default function IntelligencePage() {
   const {
     cropIdentity,
-    latestDetection,
-    latestVisualHealth,
     latestObservation,
     multimodalAssessment,
     predictiveAnalytics,
@@ -53,7 +51,6 @@ export default function IntelligencePage() {
     : (isKn ? 'ಗುರುತಿಸುವಿಕೆ ಬಾಕಿ ಉಳಿದಿದೆ' : 'Identification pending');
 
   const isTelemetryAvailable = latestReading !== null && !isStale;
-  const hasVisualData = Boolean(latestDetection || (latestObservation && latestObservation.isPlantDetected !== undefined));
 
   // Natural confidence string
   const naturalConfidence = useMemo(() => {
@@ -75,11 +72,6 @@ export default function IntelligencePage() {
     };
   }, [observations]);
 
-  // Derived observation flags
-  const isCanopyReduced = Boolean(latestDetection && latestDetection.canopyCoveragePercent < 15);
-  const isChlorosisPresent = Boolean(latestVisualHealth && latestVisualHealth.chlorosisYellowPercent > 8);
-  const isCameraChanged = isCanopyReduced || isChlorosisPresent;
-
   const isWaterLow = Boolean(latestReading && latestReading.waterLevel < 25);
   const isPhOff = Boolean(latestReading && (latestReading.ph < 5.5 || latestReading.ph > 6.8));
   const isTdsOff = Boolean(latestReading && (latestReading.tds < 700 || latestReading.tds > 1400));
@@ -93,16 +85,16 @@ export default function IntelligencePage() {
     if (!farmerSemanticState.hasSufficientData) {
       return isKn
         ? 'ವಿಶ್ಲೇಷಣೆ ನಡೆಸಲು ಇನ್ನಷ್ಟು ಮಾಹಿತಿ ಅಗತ್ಯವಿದೆ.'
-        : 'Telemetry and optical inspection streams are awaiting sufficient data points.';
+        : 'Telemetry streams are awaiting sufficient data points.';
     }
     if (farmerSemanticState.plantStatus === 'GOOD') {
       return isKn
-        ? 'ಎಲೆಗಳು ಆರೋಗ್ಯಕರವಾಗಿ ಕಾಣಿಸುತ್ತಿವೆ ಮತ್ತು ದ್ರಾವಣ ಸಮತೋಲನದಲ್ಲಿದೆ.'
-        : 'Foliar canopy metrics and closed-loop nutrient values demonstrate biological equilibrium.';
+        ? 'ದ್ರಾವಣ ಸಮತೋಲನದಲ್ಲಿದೆ ಮತ್ತು ಸೆನ್ಸರ್ ನಿಯತಾಂಕಗಳು ಸ್ಥಿರವಾಗಿವೆ.'
+        : 'Closed-loop nutrient and water telemetry demonstrate biological equilibrium.';
     }
     return isKn
-      ? 'ಕ್ಯಾಮೆರಾ ಮತ್ತು ಸಂವೇದಕಗಳ ವೀಕ್ಷಣೆಯಲ್ಲಿ ಬದಲಾವಣೆಗಳು ದಾಖಲಾಗಿವೆ.'
-      : 'Optical foliage signals and telemetry sensors show deviations from baseline.';
+      ? 'ಸಂವೇದಕಗಳ ವೀಕ್ಷಣೆಯಲ್ಲಿ ಬದಲಾವಣೆಗಳು ದಾಖಲಾಗಿವೆ.'
+      : 'Sensor telemetry demonstrates deviations from species baseline targets.';
   }, [latestReasoningEvent, farmerSemanticState, isKn]);
 
   const whyText = useMemo(() => {
@@ -111,12 +103,12 @@ export default function IntelligencePage() {
     }
     if (!farmerSemanticState.hasSufficientData) {
       return isKn
-        ? 'ಹಾರ್ಡ್‌ವೇರ್ ಸಂವೇದಕ ಅಥವಾ ಕ್ಯಾಮೆರಾ ಆರಂಭಿಕ ಹಂತದಲ್ಲಿದೆ.'
-        : 'Sensor hardware link or camera vision pipeline is currently initializing.';
+        ? 'ಹಾರ್ಡ್‌ವೇರ್ ಸಂವೇದಕ ಸಂಪರ್ಕ ಆರಂಭಿಕ ಹಂತದಲ್ಲಿದೆ.'
+        : 'Sensor hardware link is currently initializing.';
     }
     if (farmerSemanticState.plantStatus === 'GOOD') {
       return isKn
-        ? 'ಎಲ್ಲಾ ಸಂವೇದಕ ರೀಡಿಂಗ್‌ಗಳು ಮತ್ತು ದೃಶ್ಯ ಸೂಚಕಗಳು ನಿಗದಿತ ವ್ಯಾಪ್ತಿಯಲ್ಲಿವೆ.'
+        ? 'ಎಲ್ಲಾ ಸಂವೇದಕ ರೀಡಿಂಗ್‌ಗಳು ನಿಗದಿತ ವ್ಯಾಪ್ತಿಯಲ್ಲಿವೆ.'
         : 'Observed pH, TDS, and water levels adhere closely to the species baseline target profile.';
     }
     return isKn
@@ -137,38 +129,32 @@ export default function IntelligencePage() {
   }, [latestReasoningEvent, activeRecommendations, isKn]);
 
   // Evidence Summary Cards
-  const cameraEvidence = useMemo(() => {
-    if (!hasVisualData || !latestDetection) {
+  const targetEvidence = useMemo(() => {
+    if (!isTelemetryAvailable || !latestReading) {
       return {
         status: 'neutral' as const,
-        finding: isKn ? 'ಕ್ಯಾಮೆರಾ ವೀಕ್ಷಣೆ ಲಭ್ಯವಿಲ್ಲ' : 'Optical foliage inspection pending',
-        subtext: isKn ? 'ಗಿಡದ ಎಲೆಗಳನ್ನು ವೀಕ್ಷಿಸಲು ಡ್ಯಾಶ್‌ಬೋರ್ಡ್‌ನಿಂದ ಕ್ಯಾಮೆರಾ ಆನ್ ಮಾಡಿ.' : 'Activate camera stream from Dashboard to inspect foliar parameters.',
+        finding: isKn ? 'ಬೆಳೆ ಗುರಿ ಹೋಲಿಕೆ ಬಾಕಿ ಇದೆ' : 'Crop target envelope evaluation pending',
+        subtext: isKn ? 'ESP32 ಸೆನ್ಸರ್‌ಗಳನ್ನು ಸಂಪರ್ಕಿಸಿ.' : 'Connect ESP32 sensor hardware to evaluate target envelope adherence.',
       };
     }
-    if (!latestDetection.isPlantDetected) {
+    const ph = latestReading.ph ?? 6.0;
+    const tds = latestReading.tds ?? 900;
+    const phTarget = `${cropIdentity.targetProfile.phMin}–${cropIdentity.targetProfile.phMax}`;
+    const tdsTarget = `${cropIdentity.targetProfile.tdsMin}–${cropIdentity.targetProfile.tdsMax} PPM`;
+
+    if (isNutrientsOff) {
       return {
         status: 'warning' as const,
-        finding: isKn ? 'ಕ್ಯಾಮೆರಾದಲ್ಲಿ ಯಾವುದೇ ಗಿಡ ಕಂಡುಬಂದಿಲ್ಲ' : 'No specimen detected in camera frame',
-        subtext: isKn ? 'ಗಿಡವನ್ನು ಕ್ಯಾಮೆರಾ ಮುಂದೆ ಸ್ಪಷ್ಟವಾಗಿ ಇರಿಸಿ.' : 'Align plant clearly within optical inspection boundary.',
-      };
-    }
-    if (isCameraChanged) {
-      return {
-        status: 'warning' as const,
-        finding: isKn ? 'ಗಿಡದ ನೋಟದಲ್ಲಿ ಬದಲಾವಣೆ ಕಂಡುಬಂದಿದೆ' : 'Foliage canopy alteration detected',
-        subtext: isKn
-          ? (isChlorosisPresent ? `ಎಲೆಗಳ ಮೇಲೆ ಹಳದಿ ಪ್ರಮಾಣ (${latestVisualHealth?.chlorosisYellowPercent.toFixed(1)}%).` : 'ಎಲೆಗಳ ಹಸಿರು ಪ್ರಮಾಣದಲ್ಲಿ ಇಳಿಕೆ.')
-          : (isChlorosisPresent ? `Leaf discoloration observed (${latestVisualHealth?.chlorosisYellowPercent.toFixed(1)}% chlorosis ratio).` : 'Reduced canopy density observed.'),
+        finding: isKn ? 'ಪೋಷಕಾಂಶಗಳ ಗುರಿ ಮಿತಿಯಲ್ಲಿ ವ್ಯತ್ಯಾಸ' : 'Parameters outside target envelope',
+        subtext: `pH: ${ph.toFixed(2)} (target: ${phTarget}), TDS: ${Math.round(tds)} PPM (target: ${tdsTarget}).`,
       };
     }
     return {
       status: 'optimal' as const,
-      finding: isKn ? 'ಎಲೆಗಳು ಆರೋಗ್ಯಕರವಾಗಿ ಕಾಣಿಸುತ್ತಿವೆ' : 'Foliage appearance conforms to healthy baseline',
-      subtext: isKn
-        ? `ಎಲೆಗಳ ವ್ಯಾಪ್ತಿ ${latestDetection.canopyCoveragePercent}% ರಷ್ಟಿದೆ.`
-        : `Canopy coverage confirmed at ${latestDetection.canopyCoveragePercent}% with uniform coloration.`,
+      finding: isKn ? 'ಪೋಷಕಾಂಶಗಳು ಗುರಿ ವ್ಯಾಪ್ತಿಯಲ್ಲಿವೆ' : 'Parameters within target envelope',
+      subtext: `pH: ${ph.toFixed(2)} (${phTarget}), TDS: ${Math.round(tds)} PPM (${tdsTarget}).`,
     };
-  }, [hasVisualData, latestDetection, isCameraChanged, isChlorosisPresent, latestVisualHealth, isKn]);
+  }, [isTelemetryAvailable, latestReading, isNutrientsOff, cropIdentity.targetProfile, isKn]);
 
   const waterEvidence = useMemo(() => {
     if (!isTelemetryAvailable || !latestReading) {
@@ -223,10 +209,10 @@ export default function IntelligencePage() {
     return [
       {
         stage: 'OBSERVATIONS',
-        stageLabel: isKn ? 'ವೀಕ್ಷಣೆಗಳು' : 'Optical Foliage Check',
-        headline: cameraEvidence.finding,
-        detail: cameraEvidence.subtext,
-        status: cameraEvidence.status,
+        stageLabel: isKn ? 'ಬೆಳೆ ಗುರಿ' : 'Target Envelope Check',
+        headline: targetEvidence.finding,
+        detail: targetEvidence.subtext,
+        status: targetEvidence.status,
       },
       {
         stage: 'ENVIRONMENT',
@@ -244,18 +230,18 @@ export default function IntelligencePage() {
       },
       {
         stage: 'ASSOCIATIONS',
-        stageLabel: isKn ? 'ಸಂಬಂಧಗಳು' : 'Cross-Modal Synthesis',
-        headline: isKn ? 'ಪರಿಸರ ಮತ್ತು ಸಸ್ಯದ ಪ್ರತಿಕ್ರಿಯೆ' : 'Solution to Foliar Association',
+        stageLabel: isKn ? 'ಸಂಬಂಧಗಳು' : 'Multi-Sensor Synthesis',
+        headline: isKn ? 'ಪರಿಸರ ಮತ್ತು ಸಸ್ಯದ ಪ್ರತಿಕ್ರಿಯೆ' : 'Parameter Equilibrium',
         detail: correlations && correlations.length > 0
           ? `${correlations[0].environmentLabel} correlated with ${correlations[0].plantLabel}`
-          : 'No statistically significant causal links identified.',
+          : 'All sensor telemetry within steady operating bounds.',
         status: correlations && correlations.length > 0 ? 'warning' : 'optimal',
       },
       {
         stage: 'RECOMMENDATION',
         stageLabel: isKn ? 'ಶಿಫಾರಸು' : 'Prescriptive Action',
         headline: whatToDoText,
-        detail: 'Actionable guidance derived from verified sensor and optical evidence.',
+        detail: 'Actionable guidance derived from verified telemetry evidence.',
         status: isUnderStress ? 'warning' : 'optimal',
       },
       {
@@ -270,7 +256,7 @@ export default function IntelligencePage() {
     ];
   }, [
     isKn,
-    cameraEvidence,
+    targetEvidence,
     waterEvidence,
     historyEvidence,
     correlations,
@@ -298,7 +284,6 @@ export default function IntelligencePage() {
         overallScore: multimodalAssessment.overallScore,
         state: multimodalAssessment.overallHealthState,
         environmentalState: multimodalAssessment.environmentalState,
-        visualState: multimodalAssessment.visualState,
       },
       predictions: predictiveAnalytics.predictions,
       anomalies: activeAnomalies,

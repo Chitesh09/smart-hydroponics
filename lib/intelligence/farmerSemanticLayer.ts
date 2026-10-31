@@ -7,8 +7,6 @@
 import {
   MultimodalHealthAssessment,
   EnvironmentalAssessment,
-  PlantDetectionResult,
-  VisualHealthAnalysisResult,
   StructuredHealthState,
   AnomalyReport,
   MultimodalScenarioCode,
@@ -555,7 +553,7 @@ export const FARMER_COPY: Record<SupportedLanguageCode, FarmerCopyGroup> = {
     },
     reasoning: {
       title: 'Multimodal Plant Reasoning',
-      subtitle: 'Evidence-based cross-modal synthesis of camera vision, ESP32 telemetry, and historical trends.',
+      subtitle: 'Evidence-based synthesis of ESP32 root-zone telemetry, botanical targets, and historical trends.',
       whatsHappening: "What's happening?",
       whyHappening: 'Why might it be happening?',
       whatShouldIDo: 'What should I do now?',
@@ -828,7 +826,7 @@ export const FARMER_COPY: Record<SupportedLanguageCode, FarmerCopyGroup> = {
     },
     reasoning: {
       title: 'ಗಿಡದ ಸಮಗ್ರ ವಿಶ್ಲೇಷಣೆ ಮತ್ತು ವಿವರಣೆ',
-      subtitle: 'ಕ್ಯಾಮೆರಾ ವೀಕ್ಷಣೆ, ESP32 ಸಂವೇದಕಗಳು ಮತ್ತು ಹಿಂದಿನ ಇತಿಹಾಸದ ಆಧಾರದ ಮೇಲೆ ಪುರಾವೆ ಆಧಾರಿತ ತೀರ್ಮಾನ.',
+      subtitle: 'ESP32 ಸಂವೇದಕಗಳು, ಸಸ್ಯ ಗುರಿಗಳು ಮತ್ತು ಹಿಂದಿನ ಇತಿಹಾಸದ ಆಧಾರದ ಮೇಲೆ ಪುರಾವೆ ಆಧಾರಿತ ತೀರ್ಮಾನ.',
       whatsHappening: 'ಏನಾಗುತ್ತಿದೆ?',
       whyHappening: 'ಏಕೆ ಹೀಗಾಗುತ್ತಿದೆ?',
       whatShouldIDo: 'ಈಗ ನಾನು ಏನು ಮಾಡಬೇಕು?',
@@ -1068,20 +1066,17 @@ export function deriveFarmerSemanticState({
   latestReading,
   environmentalAssessment,
   multimodalAssessment,
-  latestDetection,
-  latestVisualHealth,
   activeAnomalies,
-  isCameraActive,
   language = 'en',
 }: {
   isTelemetryAvailable: boolean;
   latestReading: { ph: number; tds: number; waterLevel: number; distance: number } | null;
   environmentalAssessment: EnvironmentalAssessment;
   multimodalAssessment: MultimodalHealthAssessment;
-  latestDetection: PlantDetectionResult | null;
-  latestVisualHealth: VisualHealthAnalysisResult | null;
+  latestDetection?: unknown;
+  latestVisualHealth?: unknown;
   activeAnomalies: AnomalyReport[];
-  isCameraActive: boolean;
+  isCameraActive?: boolean;
   language?: SupportedLanguageCode;
 }): FarmerSemanticState {
   const copy = getFarmerCopy(language);
@@ -1151,60 +1146,17 @@ export function deriveFarmerSemanticState({
     environmentMessage = copy.environment.GOOD || fallbackCopy.environment.GOOD;
   }
 
-  // 4. Camera Status
-  let cameraStatus: CameraStatusLevel = 'SCAN_NOT_READY';
-  let cameraMessage = copy.camera.SCAN_NOT_READY || fallbackCopy.camera.SCAN_NOT_READY;
-  let cameraColor: 'teal' | 'amber' | 'red' | 'gray' = 'gray';
+  // 4. Camera Status (Legacy placeholder)
+  const cameraStatus: CameraStatusLevel = 'SCAN_NOT_READY';
+  const cameraMessage = '';
+  const cameraColor: 'teal' | 'amber' | 'red' | 'gray' = 'gray';
 
-  if (isCameraActive) {
-    if (latestDetection?.state === 'PLANT_DETECTED' || (latestDetection?.isPlantDetected && (latestDetection?.confidence ?? 0) >= 45)) {
-      cameraStatus = 'PLANT_DETECTED';
-      cameraMessage = copy.camera.PLANT_DETECTED || fallbackCopy.camera.PLANT_DETECTED;
-      cameraColor = 'teal';
-    } else if (latestDetection?.state === 'SCAN_NOT_READY') {
-      cameraStatus = 'SCAN_NOT_READY';
-      cameraMessage = copy.camera.SCAN_NOT_READY || fallbackCopy.camera.SCAN_NOT_READY;
-      cameraColor = 'gray';
-    } else if (latestDetection?.state === 'LOW_CONFIDENCE' || ((latestDetection?.confidence ?? 0) < 45 && (latestDetection?.confidence ?? 0) >= 25)) {
-      cameraStatus = 'LOW_CONFIDENCE';
-      cameraMessage = copy.camera.LOW_CONFIDENCE || fallbackCopy.camera.LOW_CONFIDENCE;
-      cameraColor = 'amber';
-    } else {
-      cameraStatus = 'NO_PLANT';
-      cameraMessage = copy.camera.NO_PLANT || fallbackCopy.camera.NO_PLANT;
-      cameraColor = 'amber';
-    }
-  }
-
-  // 5. Visual Health Status
-  let visualHealthStatus: StructuredHealthState = 'UNKNOWN';
-  let visualHealthMessage = copy.visualHealth.UNKNOWN || fallbackCopy.visualHealth.UNKNOWN;
-
-  if (isCameraActive && latestDetection?.isPlantDetected && latestVisualHealth) {
-    const rawState = (latestVisualHealth.healthState as string).toUpperCase();
-    if (rawState === 'HEALTHY') {
-      visualHealthStatus = 'HEALTHY';
-      visualHealthMessage = copy.visualHealth.HEALTHY || fallbackCopy.visualHealth.HEALTHY;
-    } else if (rawState === 'STABLE') {
-      visualHealthStatus = 'STABLE';
-      visualHealthMessage = copy.visualHealth.STABLE || fallbackCopy.visualHealth.STABLE;
-    } else if (rawState === 'RECOVERING') {
-      visualHealthStatus = 'RECOVERING';
-      visualHealthMessage = copy.visualHealth.RECOVERING || fallbackCopy.visualHealth.RECOVERING;
-    } else if (rawState === 'ATTENTION' || rawState === 'MILD_STRESS' || rawState === 'POSSIBLE_ANOMALY') {
-      visualHealthStatus = 'ATTENTION';
-      visualHealthMessage = copy.visualHealth.ATTENTION || fallbackCopy.visualHealth.ATTENTION;
-    } else if (rawState === 'CRITICAL' || rawState === 'SIGNIFICANT_ANOMALY') {
-      visualHealthStatus = 'CRITICAL';
-      visualHealthMessage = copy.visualHealth.CRITICAL || fallbackCopy.visualHealth.CRITICAL;
-    } else {
-      visualHealthStatus = 'UNKNOWN';
-      visualHealthMessage = copy.visualHealth.UNKNOWN || fallbackCopy.visualHealth.UNKNOWN;
-    }
-  }
+  // 5. Visual Health Status (Legacy placeholder)
+  const visualHealthStatus: StructuredHealthState = 'STABLE';
+  const visualHealthMessage = '';
 
   // 6. Overall Plant Status
-  const hasSufficientData = isTelemetryAvailable || (isCameraActive && Boolean(latestDetection?.isPlantDetected));
+  const hasSufficientData = isTelemetryAvailable && latestReading !== null;
   let plantStatus: PlantStatusLevel = 'UNKNOWN';
   let plantMessage = copy.plant.UNKNOWN || fallbackCopy.plant.UNKNOWN;
   let plantColor: 'green' | 'amber' | 'red' | 'gray' = 'gray';
@@ -1216,7 +1168,6 @@ export function deriveFarmerSemanticState({
   } else if (
     multimodalAssessment.overallHealthState === 'critical' ||
     environmentStatus === 'URGENT' ||
-    visualHealthStatus === 'CRITICAL' ||
     activeAnomalies.some(a => a.severity === 'critical')
   ) {
     plantStatus = 'URGENT';
@@ -1225,7 +1176,6 @@ export function deriveFarmerSemanticState({
   } else if (
     multimodalAssessment.overallHealthState === 'warning' ||
     environmentStatus === 'ATTENTION' ||
-    visualHealthStatus === 'ATTENTION' ||
     activeAnomalies.length > 0
   ) {
     plantStatus = 'ATTENTION';
@@ -1247,8 +1197,6 @@ export function deriveFarmerSemanticState({
     actionableSummary = copy.actions.waterLow || fallbackCopy.actions.waterLow;
   } else if (nutrientStatus === 'ATTENTION') {
     actionableSummary = copy.actions.nutrientsAttention || fallbackCopy.actions.nutrientsAttention;
-  } else if (cameraStatus === 'LOW_CONFIDENCE') {
-    actionableSummary = copy.actions.moveCamera || fallbackCopy.actions.moveCamera;
   } else if (plantStatus === 'GOOD') {
     actionableSummary = copy.actions.allGood || fallbackCopy.actions.allGood;
   }

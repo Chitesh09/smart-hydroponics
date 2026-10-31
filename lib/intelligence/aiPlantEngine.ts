@@ -1,27 +1,26 @@
 // ============================================================
 // HydroSmart — Context-Aware Grounded AI Plant Companion Engine
-// Phase 9 Dedicated Conversational Grounding Engine
+// Conversational Grounding Engine for Sensor Telemetry
 // ============================================================
 
 import { StructuredPlantContext, AIPlantResponse } from './types';
 
 /**
- * Resolve user inquiries grounded strictly in actual plant context
+ * Resolve user inquiries grounded strictly in actual plant and sensor context
  */
 export async function askAIPlant(
   rawPrompt: string,
   context: StructuredPlantContext
 ): Promise<AIPlantResponse> {
   const prompt = rawPrompt.trim().toLowerCase();
-  const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = [];
+  const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = [];
   const groundedFacts: string[] = [];
 
-  const { plant, visualState, environment, historical, predictions, recommendations } = context;
+  const { plant, environment, historical, predictions, recommendations } = context;
 
   const hasPh = environment.ph !== undefined && !environment.isTelemetryStale;
   const hasTds = environment.tds !== undefined && !environment.isTelemetryStale;
   const hasWater = environment.waterLevel !== undefined && !environment.isTelemetryStale;
-  const hasVisual = visualState.healthScore !== undefined && visualState.healthState !== 'unknown';
 
   // 1. "Do you need water?" / Water Level & Reservoir Inquiries
   if (
@@ -34,7 +33,7 @@ export async function askAIPlant(
     if (!hasWater) {
       return {
         message:
-          "I don't have enough current ultrasonic water-level data to determine if I need water. Please verify the HC-SR04 ultrasonic sensor connection on the ESP32.",
+          "I don't have active ultrasonic water-level data to determine if I need water. Please verify the HC-SR04 ultrasonic sensor connection on the ESP32.",
         epistemicBadges: [],
         groundedFacts: ['Ultrasonic telemetry unavailable'],
       };
@@ -48,7 +47,7 @@ export async function askAIPlant(
 
     if (currentWl < 25) {
       badges.push('grower_advisory');
-      msg = `Yes, I need water! My reservoir is currently down to ${currentWl}% capacity (ultrasonic distance: ${environment.distance?.toFixed(1) ?? '--'} cm), which is close to the critical threshold of 18%. Please top off the reservoir with fresh pH-balanced water to prevent pump dry-run.`;
+      msg = `Yes, I need water! My reservoir is currently down to ${currentWl}% capacity (ultrasonic distance: ${environment.distance?.toFixed(1) ?? '--'} cm), which is close to the critical threshold of 18%. Please top off the reservoir with fresh pH-balanced water.`;
     } else if (currentWl < 50) {
       msg = `I have adequate water for now (${currentWl}% capacity), but volume is moderately low.`;
       if (predictions.waterDriftPerDay < 0 && predictions.waterDaysToThreshold !== null) {
@@ -66,7 +65,7 @@ export async function askAIPlant(
     };
   }
 
-  // 2. "Why do your leaves look different?" / Leaf Appearance & Visual Stress
+  // 2. Leaf Appearance & Visual Inquiries
   if (
     prompt.includes('leaves look') ||
     prompt.includes('leaf look') ||
@@ -76,51 +75,29 @@ export async function askAIPlant(
     prompt.includes('spots') ||
     prompt.includes('wilting')
   ) {
-    if (!hasVisual) {
-      return {
-        message:
-          "I don't have active camera vision data right now to inspect my leaves. Please start the laptop plant camera so my computer-vision model can analyze my foliage.",
-        epistemicBadges: [],
-        groundedFacts: ['Camera stream inactive'],
-      };
-    }
+    badges.push('measured_fact');
+    const phStr = hasPh ? `pH is ${environment.ph?.toFixed(2)}` : 'pH awaiting reading';
+    const tdsStr = hasTds ? `TDS is ${Math.round(environment.tds ?? 0)} PPM` : 'TDS awaiting reading';
+    const wlStr = hasWater ? `water level is ${Math.round(environment.waterLevel ?? 0)}%` : 'water level awaiting reading';
+    groundedFacts.push(phStr, tdsStr, wlStr);
 
-    badges.push('visual_observation');
-    groundedFacts.push(
-      `Visual Health Score: ${visualState.healthScore}/100`,
-      `Visual State: ${visualState.healthState}`,
-      `Active Indicators: ${visualState.indicators.length > 0 ? visualState.indicators.join(', ') : 'None'}`
-    );
-
-    if (visualState.healthState === 'healthy') {
-      return {
-        message: `My leaves appear healthy! The computer-vision analysis gave my foliage a visual score of ${visualState.healthScore}/100 with optimal Excess Green (ExG) chlorophyll reflectance and upright canopy vigor. No significant discoloration, browning, or wilting was detected.`,
-        epistemicBadges: badges,
-        groundedFacts,
-      };
-    }
-
-    const stressDetails = visualState.indicators.length > 0
-      ? `The optical model detected: ${visualState.indicators.join(', ')}.`
-      : 'The optical model detected mild visual deviations in leaf surface uniformity.';
-
-    let envCorrelation = '';
+    let stressReason = 'All measured chemical and hydration parameters are currently within normal operating limits.';
     if (hasTds && environment.tds !== undefined && environment.tds < environment.targetEnvelope.tdsMin) {
-      badges.push('measured_fact');
-      envCorrelation = ` Note that my TDS is currently ${Math.round(environment.tds)} PPM (below target ${environment.targetEnvelope.tdsMin} PPM), which may correlate with lighter foliage color.`;
-    } else if (hasPh && environment.ph !== undefined && environment.ph > environment.targetEnvelope.phMax) {
-      badges.push('measured_fact');
-      envCorrelation = ` Additionally, solution pH is elevated at ${environment.ph.toFixed(2)}, which can inhibit micronutrient uptake.`;
+      badges.push('grower_advisory');
+      stressReason = `Nutrient concentration is low (${Math.round(environment.tds)} PPM vs target minimum ${environment.targetEnvelope.tdsMin} PPM), which can cause pale or chlorotic foliage.`;
+    } else if (hasPh && environment.ph !== undefined && (environment.ph > environment.targetEnvelope.phMax || environment.ph < environment.targetEnvelope.phMin)) {
+      badges.push('grower_advisory');
+      stressReason = `Solution pH (${environment.ph.toFixed(2)}) is outside the target envelope (${environment.targetEnvelope.phMin}-${environment.targetEnvelope.phMax}), which can cause nutrient lockout.`;
     }
 
     return {
-      message: `The camera detected visual indicators that may indicate stress (visual health: ${visualState.healthScore}/100). ${stressDetails}${envCorrelation} (Note: This is an optical stress analysis and not a definitive biological disease diagnosis.)`,
+      message: `HydroSmart monitors plant health through continuous root-zone telemetry rather than optical camera inspection. Based on real-time sensors: ${phStr}, ${tdsStr}, and ${wlStr}. ${stressReason}`,
       epistemicBadges: badges,
       groundedFacts,
     };
   }
 
-  // 3. "How are you compared with last week?" / "How are you compared to baseline?"
+  // 3. Longitudinal Comparison Inquiries
   if (
     prompt.includes('compared') ||
     prompt.includes('last week') ||
@@ -130,19 +107,17 @@ export async function askAIPlant(
   ) {
     if (historical.totalObservations < 2) {
       return {
-        message: `I have only recorded ${historical.totalObservations} baseline observation so far. As you log more snapshots over the coming days, I will be able to provide detailed longitudinal comparisons with last week!`,
+        message: `I have recorded ${historical.totalObservations} observation so far. As you log more telemetry checkpoints over the coming days, I will provide detailed longitudinal comparisons.`,
         epistemicBadges: ['measured_fact'],
         groundedFacts: ['Baseline established'],
       };
     }
 
-    badges.push('measured_fact', 'visual_observation');
-
-    const deltaSign = historical.canopyGrowthDelta >= 0 ? `+${historical.canopyGrowthDelta}%` : `${historical.canopyGrowthDelta}%`;
+    badges.push('measured_fact');
     groundedFacts.push(
-      `Canopy Delta: ${deltaSign}`,
       `Current Health: ${historical.overallHealthScore}/100`,
-      `Trend: ${historical.longitudinalTrend}`
+      `Trend: ${historical.longitudinalTrend}`,
+      `Days Monitored: ${plant.daysMonitored}`
     );
 
     const trendWord = historical.longitudinalTrend === 'improving'
@@ -152,13 +127,13 @@ export async function askAIPlant(
         : 'stable and steady';
 
     return {
-      message: `Compared to my initial monitoring baseline (${plant.daysMonitored} days ago across ${historical.totalObservations} snapshots), my 2D optical canopy coverage has changed by ${deltaSign} (image-derived estimate). My overall multimodal condition score is currently ${historical.overallHealthScore}/100, reflecting a ${trendWord} physiological trajectory.`,
+      message: `Over ${plant.daysMonitored} days of monitoring across ${historical.totalObservations} telemetry checkpoints, my root-zone environmental health score is ${historical.overallHealthScore}/100 with a ${trendWord} trajectory.`,
       epistemicBadges: badges,
       groundedFacts,
     };
   }
 
-  // 4. "What changed today?" / Recent Telemetry & Observation Shifts
+  // 4. "What changed today?"
   if (
     prompt.includes('changed today') ||
     prompt.includes('what changed') ||
@@ -173,7 +148,7 @@ export async function askAIPlant(
 
     groundedFacts.push(phStr, tdsStr, wlStr);
 
-    let anomalyNotice = 'No new physiological anomalies have occurred today.';
+    let anomalyNotice = 'No new sensor anomalies have occurred today.';
     if (historical.activeAnomalies.length > 0) {
       anomalyNotice = `Active alerts today: ${historical.activeAnomalies.join(', ')}.`;
     }
@@ -185,7 +160,7 @@ export async function askAIPlant(
     };
   }
 
-  // 5. "Have you grown?" / Growth Progression Inquiries
+  // 5. Growth Progression Inquiries
   if (
     prompt.includes('grow') ||
     prompt.includes('grown') ||
@@ -193,29 +168,20 @@ export async function askAIPlant(
     prompt.includes('size') ||
     prompt.includes('bigger')
   ) {
-    badges.push('visual_observation');
-    const deltaSign = historical.canopyGrowthDelta >= 0 ? `+${historical.canopyGrowthDelta}%` : `${historical.canopyGrowthDelta}%`;
+    badges.push('measured_fact');
     groundedFacts.push(
-      `Canopy Coverage: ${visualState.canopyCoveragePercent ?? 0}%`,
-      `Canopy Expansion: ${deltaSign}`,
+      `Growth Stage: ${plant.growthStage}`,
       `Days Monitored: ${plant.daysMonitored}`
     );
 
-    const canopyNow = visualState.canopyCoveragePercent ?? 0;
-    const growthState = historical.canopyGrowthDelta > 1.5
-      ? 'actively expanding'
-      : historical.canopyGrowthDelta < -1.5
-        ? 'contracting (check leaf turgor or camera angle)'
-        : 'steady';
-
     return {
-      message: `Yes! Over ${plant.daysMonitored} days of monitoring, my 2D optical canopy coverage has changed by ${deltaSign} (currently at ${canopyNow}% coverage), and my vegetative state is ${growthState}. (Please note: This represents an image-derived 2D optical surface area estimate rather than a wet biomass measurement.)`,
+      message: `I have been growing for ${plant.daysMonitored} days in the ${plant.growthStage} stage. My nutrient and water consumption rates indicate steady physiological metabolism.`,
       epistemicBadges: badges,
       groundedFacts,
     };
   }
 
-  // 6. "How are you?" / "How is your health?" / Overall Condition Inquiries
+  // 6. Overall Condition Inquiries
   if (
     prompt.includes('how are you') ||
     prompt.includes('feeling') ||
@@ -224,20 +190,16 @@ export async function askAIPlant(
     prompt.includes('status') ||
     prompt.includes('doing')
   ) {
-    if (!hasPh && !hasTds && !hasVisual) {
+    if (!hasPh && !hasTds && !hasWater) {
       return {
         message:
-          "I don't have enough current sensor or camera data to determine how I am feeling right now. Please ensure the ESP32 sensors are connected and the live plant camera is active so I can give you an accurate, grounded update.",
+          "I don't have enough current sensor telemetry data to determine how I am doing. Please ensure the ESP32 sensors (pH, TDS, ultrasonic) are connected and transmitting.",
         epistemicBadges: [],
         groundedFacts: ['Insufficient real-time sensory data'],
       };
     }
 
-    badges.push('measured_fact', 'visual_observation');
-
-    const visualDesc = hasVisual
-      ? `My computer-vision visual health score is ${visualState.healthScore}/100 (${visualState.healthState.replace('_', ' ')}).`
-      : 'Visual camera monitoring is currently on standby.';
+    badges.push('measured_fact');
 
     let envDesc = '';
     if (hasPh && hasTds && hasWater) {
@@ -254,10 +216,10 @@ export async function askAIPlant(
     }
 
     const stateGreeting = historical.overallHealthScore >= 80
-      ? `I appear to be doing well based on my latest multimodal telemetry! ${visualDesc} ${envDesc}${trendNote}`
+      ? `I appear to be doing well based on my latest sensor telemetry! ${envDesc}${trendNote}`
       : historical.overallHealthScore >= 60
-        ? `I am experiencing mild stress right now. ${visualDesc} ${envDesc}${trendNote}`
-        : `I need some grower attention. ${visualDesc} ${envDesc}${trendNote}`;
+        ? `I am experiencing mild environmental stress right now. ${envDesc}${trendNote}`
+        : `I need some grower attention. ${envDesc}${trendNote}`;
 
     return {
       message: stateGreeting,
@@ -345,7 +307,7 @@ export async function askAIPlant(
     };
   }
 
-  // 9. Future Forecasts / "What should I watch out for?"
+  // 9. Future Forecasts
   if (
     prompt.includes('watch out') ||
     prompt.includes('future') ||
@@ -367,16 +329,16 @@ export async function askAIPlant(
     groundedFacts.push(phNote, tdsNote, waterNote);
 
     return {
-      message: `Based on linear time-series regressions: pH is drifting at ${predictions.phDriftPerDay >= 0 ? `+${predictions.phDriftPerDay}` : predictions.phDriftPerDay}/day (${phNote}), TDS rate is ${predictions.tdsDriftPerDay >= 0 ? `+${predictions.tdsDriftPerDay}` : predictions.tdsDriftPerDay} PPM/day (${tdsNote}), and reservoir capacity change is ${predictions.waterDriftPerDay}%/day (${waterNote}). Remember these are mathematical projections based on historical consumption velocity rather than guaranteed physical outcomes.`,
+      message: `Based on linear regressions: pH is drifting at ${predictions.phDriftPerDay >= 0 ? `+${predictions.phDriftPerDay}` : predictions.phDriftPerDay}/day (${phNote}), TDS rate is ${predictions.tdsDriftPerDay >= 0 ? `+${predictions.tdsDriftPerDay}` : predictions.tdsDriftPerDay} PPM/day (${tdsNote}), and reservoir capacity change is ${predictions.waterDriftPerDay}%/day (${waterNote}). These are mathematical projections based on historical consumption velocity.`,
       epistemicBadges: badges,
       groundedFacts,
     };
   }
 
   // Fallback Grounded General Response
-  badges.push('measured_fact', 'visual_observation');
+  badges.push('measured_fact');
   return {
-    message: `I am your monitored ${plant.species}. My current overall condition score is ${historical.overallHealthScore}/100. Current measured telemetry shows pH at ${environment.ph?.toFixed(2) ?? '--'}, TDS at ${Math.round(environment.tds ?? 0)} PPM, and water level at ${Math.round(environment.waterLevel ?? 0)}%. Ask me if I need water, why my leaves look different, or how I compare to last week!`,
+    message: `I am your monitored ${plant.species}. My current root-zone health score is ${historical.overallHealthScore}/100. Current telemetry shows pH at ${environment.ph?.toFixed(2) ?? '--'}, TDS at ${Math.round(environment.tds ?? 0)} PPM, and water level at ${Math.round(environment.waterLevel ?? 0)}%. Ask me if I need water, about nutrients, or how I compare to previous days!`,
     epistemicBadges: badges,
     groundedFacts: [`Overall Health: ${historical.overallHealthScore}/100`],
   };

@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/artifacts/
+/chromium-results/
+/test-results/
 
 # next.js
 /.next/

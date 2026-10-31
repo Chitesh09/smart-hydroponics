@@ -4,7 +4,6 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useESP32Serial } from '@/lib/esp32/ESP32SerialContext';
-import { useCamera } from '@/lib/camera/CameraContext';
 import { usePlantIntelligence } from '@/lib/intelligence/PlantIntelligenceContext';
 import { LiveLineChart } from '@/components/LiveLineChart';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -14,7 +13,6 @@ import { WhatChangedCard } from '@/components/ui/WhatChangedCard';
 import { EnvironmentPlantCard } from '@/components/ui/EnvironmentPlantCard';
 import { PlantEnvironmentGrid } from '@/components/ui/PlantEnvironmentGrid';
 import { PlantAlertCard } from '@/components/ui/PlantAlertCard';
-import { PlantConditionCard } from '@/components/ui/PlantConditionCard';
 import { getFarmerCopy, getLocalizedLifecycleState } from '@/lib/intelligence/farmerSemanticLayer';
 
 import styles from './page.module.css';
@@ -25,31 +23,16 @@ export default function Dashboard() {
   const { currentUser, userProfile } = useAuth();
   const { mode, isStale, latestReading, history } = useESP32Serial();
   const {
-    status: cameraStatus,
-    errorMessage: cameraErrorMessage,
-    videoRef,
-    attachVideoElement,
-    ensureCameraActive,
-    isVideoReady,
-    startCamera,
-  } = useCamera();
-  const {
     cropIdentity,
     plantProfile,
     digitalProfile,
     observations,
-    latestDetection,
-    latestVisualHealth,
     multimodalAssessment,
     activeRecommendations,
     farmerSemanticState,
     userMode,
     setUserMode,
     language,
-    setLanguage,
-    identifyCurrentPlant,
-    isIdentifying,
-    identificationResult,
     latestReasoningEvent,
     whatChangedSummary,
     correlationSummary,
@@ -57,7 +40,6 @@ export default function Dashboard() {
     alertSummary,
     dismissAlert,
     acknowledgeAlert,
-    plantCondition,
   } = usePlantIntelligence();
 
   const [selectedMetric, setSelectedMetric] = useState<'ph' | 'tds' | 'waterLevel' | 'distance'>('ph');
@@ -66,7 +48,6 @@ export default function Dashboard() {
   const isKn = language === 'kn';
   const reading = latestReading || DEFAULT_READING;
   const isTelemetryAvailable = latestReading !== null && !isStale;
-  const isCameraActive = cameraStatus === 'connected';
 
   // Greeting
   const greeting = useMemo(() => {
@@ -120,31 +101,31 @@ export default function Dashboard() {
     const configs = {
       ph: {
         data: dataMap.ph,
-        color: '#1CA7A0',
-        title: 'pH Acidity Telemetry',
+        title: 'Solution pH',
+        color: 'var(--color-teal)',
         min: 4.0,
-        max: 8.0,
+        max: 8.5,
       },
       tds: {
         data: dataMap.tds,
-        color: '#2EB872',
-        title: 'TDS Dissolved Mineral Density (PPM)',
-        min: 600,
-        max: 1400,
+        title: 'Nutrient Salinity (TDS)',
+        color: 'var(--color-green)',
+        min: 400,
+        max: 1600,
       },
       waterLevel: {
         data: dataMap.waterLevel,
-        color: '#1CA7A0',
-        title: 'Reservoir Capacity Percentage',
+        title: 'Reservoir Water Level (%)',
+        color: 'var(--color-blue)',
         min: 0,
         max: 100,
       },
       distance: {
         data: dataMap.distance,
-        color: '#E5A93C',
-        title: 'Ultrasonic Air Gap (cm)',
+        title: 'HC-SR04 Distance (cm)',
+        color: 'var(--color-purple)',
         min: 0,
-        max: 60,
+        max: 40,
       },
     };
 
@@ -170,14 +151,14 @@ export default function Dashboard() {
 
   const isPlantIdentified = Boolean(
     (activeProfile.species && activeProfile.species !== 'Unknown Plant' && activeProfile.species !== 'unknown_plant') ||
-    (cropIdentity.commonName && cropIdentity.commonName !== 'Plant' && cropIdentity.commonName !== 'Unknown Plant' && cropIdentity.cropKey !== 'unknown_plant' && cropIdentity.cropKey !== 'unclassified_plant')
+    (cropIdentity.commonName && cropIdentity.commonName !== 'Plant')
   );
   const plantDisplayName = isPlantIdentified
     ? (activeProfile.commonName || activeProfile.species || cropIdentity.commonName)
-    : (isKn ? 'ಗಿಡ' : 'Plant');
+    : (isKn ? 'ಬೆಳೆ ಪ್ರೊಫೈಲ್' : 'Butterhead Lettuce');
   const botanicalScientific = isPlantIdentified
-    ? (activeProfile.scientificName || cropIdentity.scientificName || (isKn ? 'ವರ್ಗೀಕರಿಸದ ಪ್ರಭೇದ' : 'Species Unclassified'))
-    : (isKn ? copy.ui.plantNotIdentified : 'Plant type not identified yet');
+    ? (activeProfile.scientificName || cropIdentity.scientificName || 'Lactuca sativa')
+    : 'Lactuca sativa';
 
   const [ageDays, setAgeDays] = useState<number>(1);
   useEffect(() => {
@@ -188,46 +169,6 @@ export default function Dashboard() {
     }, 0);
     return () => clearTimeout(timer);
   }, [activeProfile.createdAt]);
-
-
-
-  // Restore camera stream when mounting or navigating back to Dashboard
-  useEffect(() => {
-    const isDesired = cameraStatus === 'connected' || (typeof window !== 'undefined' && sessionStorage.getItem('hydrosmart_camera_desired') === 'true');
-    if (isDesired) {
-      ensureCameraActive();
-    }
-  }, [cameraStatus, ensureCameraActive]);
-
-  // Optical detection progression label
-  const opticalProgression = useMemo(() => {
-    if (cameraStatus === 'error') {
-      return isKn ? 'ಕ್ಯಾಮೆರಾ ಲಭ್ಯವಿಲ್ಲ' : (cameraErrorMessage || 'Camera unavailable');
-    }
-    if (!isCameraActive) return isKn ? copy.ui.cameraOffline : 'Camera View Offline';
-    if (!isVideoReady || !latestDetection) return isKn ? copy.camera.SCAN_NOT_READY : 'Camera is starting...';
-
-    if (latestDetection.state === 'SCAN_NOT_READY') {
-      return isKn ? copy.camera.SCAN_NOT_READY : (latestDetection.userMessage || 'Camera is starting...');
-    }
-
-    if (latestDetection.state === 'NO_PLANT_DETECTED' || !latestDetection.isPlantDetected) {
-      return isKn ? copy.camera.NO_PLANT : (latestDetection.userMessage || copy.ui.noPlant);
-    }
-
-    if (latestDetection.state === 'LOW_CONFIDENCE') {
-      return isKn ? copy.camera.LOW_CONFIDENCE : latestDetection.userMessage;
-    }
-
-    if (isPlantIdentified) {
-      return isKn
-        ? `ಗಿಡ ಪತ್ತೆಯಾಗಿದೆ · ${cropIdentity.commonName} (${cropIdentity.confidence}% ಹೊಂದಾಣಿಕೆ)`
-        : `Plant Detected · ${cropIdentity.commonName} (${cropIdentity.confidence}% Match)`;
-    }
-    return isKn
-      ? `ಗಿಡ ಪತ್ತೆಯಾಗಿದೆ · ಎಲೆಗಳ ವ್ಯಾಪ್ತಿ ${latestDetection.canopyCoveragePercent}%`
-      : `Plant Detected · Canopy ${latestDetection.canopyCoveragePercent}%`;
-  }, [cameraStatus, cameraErrorMessage, isCameraActive, isVideoReady, latestDetection, isPlantIdentified, cropIdentity.commonName, cropIdentity.confidence, isKn, copy]);
 
   return (
     <div className={styles.container}>
@@ -248,14 +189,13 @@ export default function Dashboard() {
               href="/dashboard/devices"
               className="btn btn-secondary"
               style={{
-                fontSize: '11px',
+                fontSize: '11.5px',
                 padding: '4px 10px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
                 textDecoration: 'none',
               }}
-              title="Open IoT Station hardware gateway"
             >
               <span>⚙</span>
               <span>{isKn ? 'IoT ಸ್ಟೇಷನ್' : 'IoT Station'}</span>
@@ -270,186 +210,19 @@ export default function Dashboard() {
       </div>
 
       {/* ============================================================ */}
-      {/* 2. PRIMARY: PLANT CONDITION HERO BANNER                       */}
+      {/* 2. PRIMARY: PLANT DIGITAL PROFILE & SENSOR HERO STAGE        */}
       {/* ============================================================ */}
       <div className={styles.plantHeroStage}>
         
-        {/* Left: Live Plant Camera Viewport (Single Primary Camera Interface) */}
-        <div className={styles.opticalViewport}>
-          <video
-            ref={attachVideoElement}
-            className={styles.opticalVideo}
-            autoPlay
-            playsInline
-            muted
-            style={{ display: isCameraActive ? 'block' : 'none' }}
-          />
-
-          {isCameraActive ? (
-            <>
-              {/* Botanical Scanning Reticle */}
-              <div className={styles.opticalReticle}>
-                <div className={styles.reticleCornerTL} />
-                <div className={styles.reticleCornerBR} />
-              </div>
-
-              {/* Status Overlay */}
-              <div className={styles.opticalStatusOverlay}>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    letterSpacing: '0.05em',
-                    padding: '4px 10px',
-                    borderRadius: 'var(--radius-xs)',
-                    background: 'rgba(5, 19, 17, 0.90)',
-                    color: latestDetection?.isPlantDetected ? 'var(--color-green)' : 'var(--text-secondary)',
-                    border: '1px solid var(--border-default)',
-                    fontFamily: 'var(--font-sans)',
-                  }}
-                >
-                  {opticalProgression}
-                </span>
-
-                {latestDetection?.isPlantDetected && (
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '4px 10px',
-                      borderRadius: 'var(--radius-xs)',
-                      background: 'rgba(5, 19, 17, 0.90)',
-                      color: 'var(--color-teal)',
-                      border: '1px solid var(--border-default)',
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  >
-                    Canopy: {latestDetection.canopyCoveragePercent}%
-                  </span>
-                )}
-
-                {latestDetection?.isPlantDetected && latestDetection.state === 'PLANT_DETECTED' && (
-                  <button
-                    onClick={() => identifyCurrentPlant()}
-                    disabled={isIdentifying}
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '4px 10px',
-                      borderRadius: 'var(--radius-xs)',
-                      background: isIdentifying ? 'rgba(234, 179, 8, 0.25)' : 'rgba(16, 185, 129, 0.25)',
-                      color: isIdentifying ? 'var(--color-amber)' : 'var(--color-green)',
-                      border: '1px solid var(--border-default)',
-                      cursor: isIdentifying ? 'wait' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontFamily: 'var(--font-sans)',
-                    }}
-                  >
-                    {isIdentifying
-                      ? (isKn ? copy.ui.identifying : 'Identifying...')
-                      : isPlantIdentified
-                      ? `🌿 ${cropIdentity.commonName}`
-                      : (isKn ? `🔍 ${copy.ui.identifySpeciesBtn}` : '🔍 Identify Species')}
-                  </button>
-                )}
-              </div>
-
-              {/* Technical Mode Diagnostics Banner */}
-              {userMode === 'technical' && latestDetection && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: '8px',
-                    left: '8px',
-                    right: '8px',
-                    padding: '6px 8px',
-                    background: 'rgba(5, 19, 17, 0.92)',
-                    borderRadius: 'var(--radius-xs)',
-                    border: '1px solid var(--border-default)',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '9.5px',
-                    color: 'var(--text-secondary)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '6px',
-                    zIndex: 10,
-                  }}
-                >
-                  <span>
-                    STATE: <strong style={{ color: latestDetection.state === 'PLANT_DETECTED' ? 'var(--color-green)' : latestDetection.state === 'LOW_CONFIDENCE' ? 'var(--color-amber)' : 'var(--color-red)' }}>{latestDetection.state}</strong>
-                  </span>
-                  <span>·</span>
-                  <span>SCORE: <strong style={{ color: 'var(--text-primary)' }}>{latestDetection.plantPresenceScore}/100</strong></span>
-                  <span>·</span>
-                  <span>HEALTH: <strong style={{ color: latestVisualHealth?.healthState === 'HEALTHY' ? 'var(--color-green)' : latestVisualHealth?.healthState === 'CRITICAL' ? 'var(--color-red)' : latestVisualHealth?.healthState === 'ATTENTION' ? 'var(--color-amber)' : 'var(--color-teal)' }}>{latestVisualHealth?.healthState ?? 'UNKNOWN'}</strong></span>
-                  <span>·</span>
-                  <span>CHLOR: <strong style={{ color: (latestVisualHealth?.chlorosisYellowPercent ?? 0) > 12 ? 'var(--color-amber)' : 'var(--text-primary)' }}>{latestVisualHealth?.chlorosisYellowPercent ?? 0}%</strong></span>
-                  <span>·</span>
-                  <span>NECR: <strong style={{ color: (latestVisualHealth?.necroticBrownPercent ?? 0) > 4 ? 'var(--color-red)' : 'var(--text-primary)' }}>{latestVisualHealth?.necroticBrownPercent ?? 0}%</strong></span>
-                  {latestVisualHealth?.baselineDeltas && (
-                    <>
-                      <span>·</span>
-                      <span>ΔCANOPY: <strong style={{ color: latestVisualHealth.baselineDeltas.canopyDeltaPercent >= 0 ? 'var(--color-green)' : 'var(--color-amber)' }}>{latestVisualHealth.baselineDeltas.canopyDeltaPercent > 0 ? '+' : ''}{latestVisualHealth.baselineDeltas.canopyDeltaPercent}%</strong></span>
-                    </>
-                  )}
-                  <span>·</span>
-                  <span>EDGE: <strong style={{ color: 'var(--text-primary)' }}>{latestDetection.diagnostics?.internalEdgeDensity ?? '--'}</strong></span>
-                  <span>·</span>
-                  <span>COH: <strong style={{ color: 'var(--text-primary)' }}>{latestDetection.diagnostics?.spatialCoherence ?? '--'}</strong></span>
-                  <span>·</span>
-                  <span>SKIN: <strong style={{ color: (latestDetection.diagnostics?.skinPercent ?? 0) > 3 ? 'var(--color-amber)' : 'var(--text-primary)' }}>{latestDetection.diagnostics?.skinPercent ?? 0}%</strong></span>
-                  <span>·</span>
-                  <span>SPECIES: <strong style={{ color: cropIdentity.confidence ? 'var(--color-green)' : 'var(--text-muted)' }}>{isPlantIdentified ? `${cropIdentity.commonName} (${cropIdentity.confidence}%)` : 'Pending'}</strong></span>
-                  {identificationResult?.inferenceLatencyMs !== undefined && (
-                    <>
-                      <span>·</span>
-                      <span>ML-LAT: <strong style={{ color: 'var(--color-teal)' }}>{identificationResult.inferenceLatencyMs}ms</strong></span>
-                    </>
-                  )}
-                  {latestDetection.nonPlantRejectionReason && (
-                    <div style={{ width: '100%', color: 'var(--color-amber)', marginTop: '2px', fontSize: '9px' }}>
-                      REASON: {latestDetection.nonPlantRejectionReason}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className={styles.cameraOfflinePlaceholder}>
-              <span className="text-3xl font-bold font-mono text-slate-500 mb-2">×</span>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  {isKn ? copy.ui.cameraOffline : 'Live Plant Camera Offline'}
-                </div>
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  {isKn
-                    ? 'ಗಿಡದ ಎಲೆಗಳನ್ನು ವೀಕ್ಷಿಸಲು ಕ್ಯಾಮೆರಾ ಆನ್ ಮಾಡಿ.'
-                    : 'Activate camera to inspect plant foliage and stream observations.'}
-                </div>
-              </div>
-              <button
-                className="btn btn-secondary"
-                style={{ fontSize: '11.5px', padding: '6px 14px', marginTop: '4px' }}
-                onClick={() => startCamera()}
-              >
-                <span className="font-bold">+</span>
-                <span>{isKn ? copy.ui.startLiveCamera : 'Start Live Plant Camera'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Right: Botanical Identity & Current Plant Status */}
+        {/* Left: Botanical Identity & Current Health State */}
         <div className={styles.botanicalStateBlock}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="section-label">
-                {isKn ? 'ಪರಿಶೀಲಿಸುತ್ತಿರುವ ಗಿಡ' : 'Monitored Specimen'}
+                {isKn ? 'ಪರಿಶೀಲಿಸುತ್ತಿರುವ ಬೆಳೆ' : 'Cultivated Specimen'}
               </span>
-              <span className="scientific-meta" style={{ color: 'var(--color-green)', fontSize: '10px' }}>
-                {isKn ? `ದಿನ ${ageDays}` : `Day ${ageDays}`} · {activeProfile.observationCount} {isKn ? 'ತಪಾಸಣೆ' : 'checks'}
+              <span className="scientific-meta" style={{ color: 'var(--color-green)', fontSize: '11px' }}>
+                {isKn ? `ದಿನ ${ageDays}` : `Day ${ageDays}`} · {activeProfile.observationCount || observations.length} {isKn ? 'ಚೆಕ್‌ಪಾಯಿಂಟ್‌ಗಳು' : 'checkpoints'}
               </span>
             </div>
             <div className={styles.speciesBlock} style={{ marginTop: '4px' }}>
@@ -457,50 +230,8 @@ export default function Dashboard() {
               <div className={styles.scientificName}>{botanicalScientific}</div>
             </div>
 
-            {observations.length === 0 && !isPlantIdentified && (
-              <div style={{
-                margin: '10px 0',
-                padding: '10px 12px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'rgba(28, 167, 160, 0.08)',
-                border: '1px solid rgba(28, 167, 160, 0.25)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-              }}>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-teal)' }}>
-                  {isKn ? 'ಇನ್ನೂ ಯಾವುದೇ ಗಿಡವನ್ನು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿಲ್ಲ' : 'No plant is being monitored yet'}
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                  {isKn
-                    ? 'ಕ್ಯಾಮೆರಾ ಮೂಲಕ ಗಿಡವನ್ನು ಗುರುತಿಸಿ ಅಥವಾ ಬೆಳೆ ಪ್ರೊಫೈಲ್ ಅನ್ನು ಕಾನ್ಫಿಗರ್ ಮಾಡಿ.'
-                    : 'Prompt: Identify your plant via camera or assign identity to begin tracking.'}
-                </div>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '2px' }}>
-                  <button
-                    onClick={() => {
-                      if (!isCameraActive) startCamera();
-                      else identifyCurrentPlant();
-                    }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: '10.5px', padding: '4px 10px' }}
-                  >
-                    <span className="font-bold">+</span>
-                    <span>{isKn ? 'ಕ್ಯಾಮೆರಾ ಮೂಲಕ ಗುರುತಿಸಿ' : 'Identify via Camera'}</span>
-                  </button>
-                  <Link
-                    href="/dashboard/plants"
-                    className="btn btn-secondary"
-                    style={{ fontSize: '10.5px', padding: '4px 10px' }}
-                  >
-                    <span>{isKn ? 'ಪ್ರೊಫೈಲ್ ಹೊಂದಿಸಿ' : 'Assign Identity'}</span>
-                  </Link>
-                </div>
-              </div>
-            )}
-
-            <div className={styles.stateRow} style={{ flexWrap: 'wrap', gap: '6px' }}>
-              <StatusBadge status={farmerSemanticState.plantStatus.toLowerCase()} label={farmerSemanticState.visualHealthMessage || farmerSemanticState.plantMessage} size="md" />
+            <div className={styles.stateRow} style={{ flexWrap: 'wrap', gap: '8px' }}>
+              <StatusBadge status={farmerSemanticState.plantStatus.toLowerCase()} label={farmerSemanticState.plantMessage} size="md" />
               <span
                 style={{
                   fontSize: '11px',
@@ -541,43 +272,12 @@ export default function Dashboard() {
             </div>
 
             {userMode === 'technical' && (
-              <div style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Specimen ID: <span style={{ color: 'var(--color-teal)' }}>{activeProfile.plantId === 'plant_primary' ? 'HS-01' : activeProfile.plantId}</span>
+              <div style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: '8px' }}>
+                Specimen ID: <span style={{ color: 'var(--color-teal)' }}>{activeProfile.plantId === 'plant_primary' ? 'HS-01' : activeProfile.plantId}</span> · Probe Station: ESP32-WROOM-32
               </div>
             )}
           </div>
 
-          {/* Farmer Status Summary Matrix */}
-          <div className={styles.twinPillars}>
-            <div className={styles.pillarItem}>
-              <span className={styles.pillarLabel}>
-                {isKn ? copy.ui.waterLevelLabel : 'Water Level'}
-              </span>
-              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.waterColor})` }}>
-                {farmerSemanticState.waterMessage}
-              </span>
-            </div>
-
-            <div className={styles.pillarItem}>
-              <span className={styles.pillarLabel}>
-                {isKn ? copy.ui.nutrientLevelLabel : 'Nutrient Level'}
-              </span>
-              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.nutrientColor})` }}>
-                {farmerSemanticState.nutrientMessage}
-              </span>
-            </div>
-
-            <div className={styles.pillarItem}>
-              <span className={styles.pillarLabel}>
-                {isKn ? copy.ui.cameraEvidence : 'Camera View'}
-              </span>
-              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.cameraColor})` }}>
-                {farmerSemanticState.cameraMessage}
-              </span>
-            </div>
-          </div>
-
-          {/* Plant Reasoning Lab Link */}
           <Link
             href="/dashboard/intelligence"
             style={{
@@ -587,10 +287,12 @@ export default function Dashboard() {
               fontSize: '12px',
               fontWeight: 600,
               color: 'var(--color-teal)',
-              padding: '8px 12px',
+              padding: '8px 14px',
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-subtle)',
               borderRadius: 'var(--radius-sm)',
+              textDecoration: 'none',
+              marginTop: '8px',
             }}
           >
             <span>{isKn ? copy.ui.openReasoningLab : 'Open Plant Reasoning Lab'}</span>
@@ -598,19 +300,62 @@ export default function Dashboard() {
           </Link>
         </div>
 
+        {/* Right: Root-Zone Hydroponic Equilibrium Pillars */}
+        <div className={styles.pillarsStage}>
+          <div className="section-label" style={{ marginBottom: '2px' }}>
+            {isKn ? 'ಬೇರಿನ ವಲಯದ ಸ್ಥಿತಿ' : 'Root-Zone Telemetry Pillars'}
+          </div>
+
+          <div className={styles.twinPillars}>
+            {/* Water Level Pillar */}
+            <div className={styles.pillarItem}>
+              <span className={styles.pillarLabel}>
+                {isKn ? copy.ui.waterLevelLabel : 'Water Level'}
+              </span>
+              <span className={styles.pillarMetric}>
+                {reading.waterLevel !== undefined ? `${Math.round(reading.waterLevel)}%` : '--'}
+              </span>
+              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.waterColor})` }}>
+                {farmerSemanticState.waterMessage}
+              </span>
+            </div>
+
+            {/* Nutrient Concentration Pillar */}
+            <div className={styles.pillarItem}>
+              <span className={styles.pillarLabel}>
+                {isKn ? copy.ui.nutrientLevelLabel : 'Nutrient (TDS)'}
+              </span>
+              <span className={styles.pillarMetric}>
+                {reading.tds !== undefined ? `${Math.round(reading.tds)} PPM` : '--'}
+              </span>
+              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.nutrientColor})` }}>
+                {farmerSemanticState.nutrientMessage}
+              </span>
+            </div>
+
+            {/* Solution pH Pillar */}
+            <div className={styles.pillarItem}>
+              <span className={styles.pillarLabel}>
+                {isKn ? copy.ui.solutionAcidityLabel : 'Solution pH'}
+              </span>
+              <span className={styles.pillarMetric}>
+                {reading.ph !== undefined ? reading.ph.toFixed(2) : '--'}
+              </span>
+              <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.nutrientColor})` }}>
+                {isKn ? `pH ${reading.ph !== undefined ? reading.ph.toFixed(1) : '--'}` : `Target: ${cropIdentity.targetProfile.phMin}-${cropIdentity.targetProfile.phMax}`}
+              </span>
+            </div>
+          </div>
+
+          <div style={{ fontSize: '11px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+            HC-SR04 Ultrasonic ({reading.distance?.toFixed(1) ?? '--'} cm) · Analog pH Sensor · Gravity TDS Probe
+          </div>
+        </div>
+
       </div>
 
       {/* ============================================================ */}
-      {/* 2B. REAL-TIME PLANT CONDITION ASSESSMENT                     */}
-      {/* ============================================================ */}
-      <PlantConditionCard
-        assessment={plantCondition}
-        language={language}
-        userMode={userMode}
-      />
-
-      {/* ============================================================ */}
-      {/* 3. SECONDARY: PROMINENT "WHAT SHOULD I DO NOW?" SECTION       */}
+      {/* 3. PROMINENT "WHAT SHOULD I DO NOW?" SECTION                  */}
       {/* ============================================================ */}
       <FarmerActionCard
         semanticState={farmerSemanticState}
@@ -634,7 +379,7 @@ export default function Dashboard() {
       />
 
       {/* ============================================================ */}
-      {/* 3C. ENVIRONMENT ↔ PLANT CORRELATION INTELLIGENCE (Phase 9)   */}
+      {/* 3C. ENVIRONMENT ↔ PLANT CORRELATION INTELLIGENCE            */}
       {/* ============================================================ */}
       <EnvironmentPlantCard
         summary={correlationSummary}
@@ -645,7 +390,7 @@ export default function Dashboard() {
       />
 
       {/* ============================================================ */}
-      {/* 4. CONFIDENCE-AWARE PLANT ALERTS & NOTIFICATIONS (Phase 10)  */}
+      {/* 4. CONFIDENCE-AWARE PLANT ALERTS & NOTIFICATIONS             */}
       {/* ============================================================ */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -714,7 +459,7 @@ export default function Dashboard() {
               <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                 {isKn
                   ? `— ${copy.ui.allParametersOptimal}`
-                  : '— All biological parameters and environmental channels are within optimal ranges.'}
+                  : '— All root-zone sensor telemetry channels are within optimal biological ranges.'}
               </span>
             </div>
           </div>
@@ -722,7 +467,7 @@ export default function Dashboard() {
       </div>
 
       {/* ============================================================ */}
-      {/* 6. ADVANCED: TECHNICAL MODE TELEMETRY & SERIAL (Conditional) */}
+      {/* 5. ADVANCED: TECHNICAL MODE TELEMETRY & SERIAL (Conditional) */}
       {/* ============================================================ */}
       {userMode === 'technical' && (
         <div className={styles.instrumentationSection}>

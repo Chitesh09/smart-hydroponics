@@ -1,11 +1,8 @@
 /**
- * HydroSmart — Phase 7: "What Changed?" Intelligence Engine Configuration
+ * HydroSmart — "What Changed?" Intelligence Engine Configuration
  * 
  * Centralized, configurable thresholds for detecting meaningful longitudinal changes
- * across visual, sensor, health, growth, and identity telemetry.
- * 
- * NOTE: These thresholds represent tunable engineering heuristics based on hydroponic
- * domain knowledge and sensor tolerances, not universal immutable biological constants.
+ * across sensor telemetry, environmental health, and target adherence.
  */
 
 export interface MetricThresholds {
@@ -31,44 +28,13 @@ export interface WhatChangedConfig {
   /** Thresholds for Water Level delta in percentage points */
   waterLevel: MetricThresholds;
 
-  /** Thresholds for Canopy Coverage change in percentage points */
-  canopyCoverage: {
-    minor: number;
-    moderate: number;
-    significant: number;
-  };
-
-  /** Thresholds for Chlorosis leaf area change in percentage points */
-  chlorosis: {
-    minor: number;
-    moderate: number;
-    significant: number;
-  };
-
-  /** Thresholds for Necrosis leaf area change in percentage points */
-  necrosis: {
-    minor: number;
-    moderate: number;
-    significant: number;
-  };
-
   /** Thresholds for Overall Health Score delta (0-100 scale) */
   healthScore: MetricThresholds;
-
-  /** Optical quality gating parameters to prevent false growth deductions from blurry frames */
-  opticalGating: {
-    /** Minimum plant presence confidence required to trust visual delta */
-    minPlantConfidence: number;
-    /** Minimum image sharpness score required before computing visual growth deltas */
-    minSharpness: number;
-    /** Minimum canopy coverage threshold below which leaf change is unreliable */
-    minCanopyCoverage: number;
-  };
 }
 
 export const WHAT_CHANGED_CONFIG: WhatChangedConfig = {
   minObservationsRequired: 2,
-  minTimeDeltaMs: 10_000, // 10 seconds min between frames to avoid duplicate frame noise
+  minTimeDeltaMs: 10_000, // 10 seconds min between frames to avoid duplicate noise
 
   ph: {
     minor: 0.15,      // Small drift, standard sensor noise or daily fluctuation
@@ -91,34 +57,10 @@ export const WHAT_CHANGED_CONFIG: WhatChangedConfig = {
     critical: 25.0,   // Reservoir depletion alert / critical low
   },
 
-  canopyCoverage: {
-    minor: 1.5,       // Micro growth or slight leaf repositioning
-    moderate: 3.0,    // Meaningful canopy expansion or slight wilting reduction
-    significant: 8.0, // Substantial vegetative growth milestone or severe defoliation
-  },
-
-  chlorosis: {
-    minor: 2.0,       // Slight yellowing onset or light adjustment
-    moderate: 4.0,    // Clear interveinal or leaf-wide yellowing (nutrient lockout/deficiency)
-    significant: 10.0,// Extensive chlorotic spread across canopy
-  },
-
-  necrosis: {
-    minor: 1.0,       // Tip burn onset or small lesion
-    moderate: 2.0,    // Spreading necrotic brown/black tissue
-    significant: 5.0, // Severe tissue death requiring immediate pruning/intervention
-  },
-
   healthScore: {
     minor: 3.0,       // Minor score vibration
     moderate: 6.0,    // Noticeable composite change
     significant: 15.0,// Major physiological shift
     critical: 25.0,   // Severe health decline or major recovery
-  },
-
-  opticalGating: {
-    minPlantConfidence: 0.45,
-    minSharpness: 6.0,
-    minCanopyCoverage: 2.0,
   },
 };

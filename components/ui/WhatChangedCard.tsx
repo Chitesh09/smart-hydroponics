@@ -22,15 +22,14 @@ export function WhatChangedCard({
   className = '',
 }: WhatChangedCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [activeTab, setActiveTab] = useState<'all' | 'sensor' | 'visual' | 'growth'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'sensor' | 'health'>('all');
   const isKn = language === 'kn';
 
   const localizedCopy = summary ? getLocalizedWhatChangedCopy(summary, language) : null;
 
   const filteredEvents = summary?.events.filter((e) => {
     if (activeTab === 'sensor') return e.category === 'sensor';
-    if (activeTab === 'visual') return e.category === 'visual';
-    if (activeTab === 'growth') return e.category === 'growth';
+    if (activeTab === 'health') return e.category === 'health';
     return true;
   }) || [];
 
@@ -436,8 +435,7 @@ export function WhatChangedCard({
                   {[
                     { id: 'all', label: isKn ? 'ಎಲ್ಲಾ' : 'All', count: summary.events.length },
                     { id: 'sensor', label: isKn ? 'ಸಂವೇದಕಗಳು' : 'Sensors', count: summary.sensorChanges.length },
-                    { id: 'visual', label: isKn ? 'ದೃಶ್ಯ' : 'Visual', count: summary.visualChanges.length },
-                    { id: 'growth', label: isKn ? 'ಬೆಳವಣಿಗೆ' : 'Growth', count: summary.growthChanges.length },
+                    { id: 'health', label: isKn ? 'ಆರೋಗ್ಯ' : 'Health', count: summary.healthChanges.length },
                   ].map((tab) => {
                     const isActive = activeTab === tab.id;
                     return (

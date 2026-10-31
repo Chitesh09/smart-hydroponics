@@ -24,16 +24,6 @@ export interface AlertThresholdConfig {
     hysteresisPercent: number;
     rapidDeclinePerHour: number; // %/h drop indicating possible leak/abnormal consumption
   };
-  visual: {
-    chlorosisAttentionPercent: number; // >= 12%
-    chlorosisUrgentPercent: number;    // >= 25%
-    necrosisAttentionPercent: number;  // >= 4%
-    necrosisUrgentPercent: number;     // >= 8%
-    canopyContractionAttention: number; // <= -15%
-    canopyContractionUrgent: number;    // <= -30%
-    minConsecutiveStressFrames: number; // >= 2 observations to avoid single-frame noise
-    minDetectionConfidence: number;     // >= 50%
-  };
   timing: {
     telemetryStaleTimeoutMs: number;    // 15,000 ms (15s)
     debounceWindowMs: number;           // 30 mins (1,800,000 ms)
@@ -61,16 +51,6 @@ export const ALERT_CONFIG: AlertThresholdConfig = {
     criticalPercent: 15,
     hysteresisPercent: 3,
     rapidDeclinePerHour: 5,
-  },
-  visual: {
-    chlorosisAttentionPercent: 12.0,
-    chlorosisUrgentPercent: 25.0,
-    necrosisAttentionPercent: 4.0,
-    necrosisUrgentPercent: 8.0,
-    canopyContractionAttention: -15.0,
-    canopyContractionUrgent: -30.0,
-    minConsecutiveStressFrames: 2,
-    minDetectionConfidence: 50,
   },
   timing: {
     telemetryStaleTimeoutMs: 15000,

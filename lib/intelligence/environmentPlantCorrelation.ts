@@ -1,13 +1,13 @@
 /**
  * HydroSmart — Phase 9: Environment ↔ Plant Correlation Intelligence Engine
  * 
- * Production-grade, evidence-based correlation engine that identifies associations
+ * Evidence-based correlation engine that identifies associations
  * and temporal patterns between ESP32 sensor telemetry (pH, TDS, water level)
- * and visual plant metrics (health score, canopy coverage, chlorosis, necrosis).
+ * and plant health stability indicators.
  * 
  * CRITICAL SCIENTIFIC INVARIANTS:
  * 1. Strictly NON-CAUSAL framing: Identifies empirical associations and co-movements.
- *    Never claims unsupported biological causation (no "caused", "proves", "diagnosed").
+ *    Never claims unsupported biological causation.
  * 2. Small-sample honesty:
  *    - N < 3: reports 'insufficient_history'
  *    - 3 <= N < 5: qualitative trend pairing only (no Pearson/Spearman coefficients)
@@ -28,7 +28,6 @@ import {
   CorrelationAnalysisSummary,
   CorrelationAnalysisStatus,
   StructuredHealthState,
-  VisualHealthState,
 } from './types';
 
 import { CORRELATION_CONFIG, CorrelationConfig } from './correlationConfig';
@@ -59,13 +58,8 @@ interface PairedDataPoint {
   ph?: number;
   tds?: number;
   waterLevel?: number;
-  visualHealthScore?: number;
-  canopyCoverage?: number;
-  chlorosis?: number;
-  necrosis?: number;
-  healthState?: VisualHealthState | StructuredHealthState | string;
-  sharpness?: number;
-  confidence?: number;
+  healthScore?: number;
+  healthState?: StructuredHealthState | string;
   observationId: string;
 }
 
@@ -104,7 +98,6 @@ export function calculatePearsonCorrelation(
   }
 
   const r = sumProd / Math.sqrt(sumSqX * sumSqY);
-  // Clamp to [-1, 1] to prevent floating point inaccuracies beyond range
   const clamped = Math.max(-1, Math.min(1, r));
   return Math.round(clamped * 1000) / 1000;
 }
@@ -133,7 +126,6 @@ export function calculateSpearmanCorrelation(
       while (j < indexed.length - 1 && indexed[j + 1].val === indexed[j].val) {
         j++;
       }
-      // Average rank for ties (1-based rank)
       const avgRank = (i + 1 + j + 1) / 2;
       for (let k = i; k <= j; k++) {
         ranks[indexed[k].idx] = avgRank;
@@ -176,7 +168,6 @@ function alignTelemetryPairs(
   const pairs: PairedDataPoint[] = [];
 
   for (const obs of observations) {
-    // Check if observation itself already captured sensor values
     let ph = typeof obs.ph === 'number' && !isNaN(obs.ph) ? obs.ph : undefined;
     let tds = typeof obs.tds === 'number' && !isNaN(obs.tds) ? obs.tds : undefined;
     let waterLevel = typeof obs.waterLevel === 'number' && !isNaN(obs.waterLevel) ? obs.waterLevel : undefined;
@@ -188,7 +179,6 @@ function alignTelemetryPairs(
       return true;
     };
 
-    // If observation lacked embedded sensors, align with nearest sensorHistory entry within window
     if ((ph === undefined || tds === undefined || waterLevel === undefined) && sensorHistory.length > 0) {
       let closestReading: CorrelationTelemetryReading | null = null;
       let minDelta = Infinity;
@@ -208,7 +198,6 @@ function alignTelemetryPairs(
       }
     }
 
-    // Fallback: If observation is very recent (< 15 mins) and latestReading exists
     if ((ph === undefined || tds === undefined || waterLevel === undefined) && latestReading) {
       const delta = Math.abs(latestReading.timestamp - obs.timestamp);
       if (delta <= config.timeWindows.immediateMaxDeltaMs) {
@@ -218,41 +207,21 @@ function alignTelemetryPairs(
       }
     }
 
-    // Extract visual metrics
-    const visualHealthScore = typeof obs.visualHealthScore === 'number' && !isNaN(obs.visualHealthScore)
-      ? obs.visualHealthScore
+    const healthScore = typeof obs.environmentalHealthScore === 'number' && !isNaN(obs.environmentalHealthScore)
+      ? obs.environmentalHealthScore
       : undefined;
-
-    const canopyCoverage = typeof obs.canopyCoveragePercent === 'number' && !isNaN(obs.canopyCoveragePercent)
-      ? obs.canopyCoveragePercent
-      : undefined;
-
-    // Chlorosis & Necrosis from visualIndicators or baselineDeltas if available
-    let chlorosis: number | undefined = undefined;
-    let necrosis: number | undefined = undefined;
-
-    if (obs.baselineDeltas) {
-      chlorosis = obs.baselineDeltas.chlorosisDeltaPercent;
-      necrosis = obs.baselineDeltas.necrosisDeltaPercent;
-    }
 
     pairs.push({
       timestamp: obs.timestamp,
       ph,
       tds,
       waterLevel,
-      visualHealthScore,
-      canopyCoverage,
-      chlorosis,
-      necrosis,
-      healthState: obs.visualHealthState,
-      sharpness: obs.vegetationIndex,
-      confidence: obs.plantDetectionConfidence,
+      healthScore,
+      healthState: obs.healthStatus,
       observationId: obs.id,
     });
   }
 
-  // Sort chronologically ascending
   return pairs.sort((a, b) => a.timestamp - b.timestamp);
 }
 
@@ -274,10 +243,8 @@ export function evaluateEnvironmentPlantCorrelation(
 
   const now = Date.now();
 
-  // 1. Initial Gating & Plant Isolation Check
   const plantObservations = observations.filter(o => o.plantId === plantId);
 
-  // Check if any sensors are available at all
   const hasSensorsInObs = plantObservations.some(o => typeof o.ph === 'number' || typeof o.tds === 'number' || typeof o.waterLevel === 'number');
   const hasSensorsInHistory = sensorHistory.length > 0;
   const hasLatestSensor = latestReading !== null;
@@ -299,7 +266,6 @@ export function evaluateEnvironmentPlantCorrelation(
     };
   }
 
-  // Gating on observation count
   if (plantObservations.length < 2) {
     return {
       plantId,
@@ -317,24 +283,9 @@ export function evaluateEnvironmentPlantCorrelation(
     };
   }
 
-  // 2. Optical Gating & Quality Assessment
   const confoundingFactors: string[] = [];
   const limitations: string[] = [];
 
-  const invalidOpticalObs = plantObservations.filter(o => {
-    if (o.cameraActive === false) return false;
-    if (o.isPlantDetected === false) return true;
-    if (typeof o.plantDetectionConfidence === 'number' && o.plantDetectionConfidence < config.opticalGating.minConfidence * 100) return true;
-    return false;
-  });
-
-  if (invalidOpticalObs.length > 0) {
-    confoundingFactors.push(
-      `${invalidOpticalObs.length} observation(s) had low camera confidence or no plant detected, reducing visual precision.`
-    );
-  }
-
-  // Check for large time gaps (> 48h)
   for (let i = 1; i < plantObservations.length; i++) {
     const gapHours = (plantObservations[i].timestamp - plantObservations[i - 1].timestamp) / (1000 * 60 * 60);
     if (gapHours > 48) {
@@ -343,11 +294,10 @@ export function evaluateEnvironmentPlantCorrelation(
     }
   }
 
-  // 3. Align Telemetry Pairs
   const pairedData = alignTelemetryPairs(plantObservations, sensorHistory, latestReading, config);
   const validPairs = pairedData.filter(p =>
     (p.ph !== undefined || p.tds !== undefined || p.waterLevel !== undefined) &&
-    (p.visualHealthScore !== undefined || p.canopyCoverage !== undefined || p.healthState !== undefined)
+    (p.healthScore !== undefined || p.healthState !== undefined)
   );
 
   const sampleSize = validPairs.length;
@@ -366,13 +316,11 @@ export function evaluateEnvironmentPlantCorrelation(
         `Found ${sampleSize} paired observation(s). At least ${config.minPairsForTrend} paired points are required to identify an environmental pattern.`,
       ],
       farmerHeadline: 'Not enough historical data to identify an environmental pattern',
-      farmerWhy: 'Additional paired camera observations and sensor readings are needed before reliable associations can be reported.',
+      farmerWhy: 'Additional paired telemetry observations and sensor readings are needed before reliable associations can be reported.',
       farmerAction: 'Allow the system to collect several more observations across the day.',
     };
   }
 
-  // 4. Multi-Sensor Confounding Factor Check
-  // Check if multiple sensors moved significantly over the monitoring period
   const phVals = validPairs.map(p => p.ph).filter((v): v is number => typeof v === 'number');
   const tdsVals = validPairs.map(p => p.tds).filter((v): v is number => typeof v === 'number');
   const waterVals = validPairs.map(p => p.waterLevel).filter((v): v is number => typeof v === 'number');
@@ -393,18 +341,12 @@ export function evaluateEnvironmentPlantCorrelation(
     );
   }
 
-  // 5. Evaluate Environment ↔ Plant Metric Pairs
   const associations: EnvironmentPlantAssociation[] = [];
-  const scoreVals = validPairs.map(p => p.visualHealthScore).filter((v): v is number => typeof v === 'number');
-  const canopyVals = validPairs.map(p => p.canopyCoverage).filter((v): v is number => typeof v === 'number');
+  const scoreVals = validPairs.map(p => p.healthScore).filter((v): v is number => typeof v === 'number');
 
   const latestPair = validPairs[validPairs.length - 1];
   const earliestPair = validPairs[0];
 
-  const _overallHealthDelta = scoreVals.length >= 2 ? scoreVals[scoreVals.length - 1] - scoreVals[0] : 0;
-  const _overallCanopyDelta = canopyVals.length >= 2 ? canopyVals[canopyVals.length - 1] - canopyVals[0] : 0;
-
-  // Helper to determine time window
   const totalWindowMs = latestPair.timestamp - earliestPair.timestamp;
   let timeWindow: CorrelationTimeWindow = 'immediate';
   if (totalWindowMs > config.timeWindows.sameDayMs) {
@@ -431,13 +373,10 @@ export function evaluateEnvironmentPlantCorrelation(
     let assocType: EnvironmentAssociationType = 'NO_CLEAR_ASSOCIATION';
     if (tdsDirection !== 'stable' && scoreDirection === 'stable') {
       assocType = 'ENVIRONMENT_ONLY_CHANGE';
-    } else if (tdsDirection === 'stable' && scoreDirection !== 'stable') {
-      assocType = 'PLANT_ONLY_CHANGE';
     } else if (tdsDirection !== 'stable' && scoreDirection !== 'stable') {
       assocType = isStatistical && strength !== 'none' ? 'TEMPORAL_ASSOCIATION' : 'COINCIDENT_CHANGE';
     }
 
-    // Check for conflicting evidence: e.g. TDS in extreme stress range while visual health is optimal
     const currentTds = subTds[subTds.length - 1];
     const currentScore = subScore[subScore.length - 1];
     if (currentTds > 1200 && currentScore > 85) {
@@ -450,7 +389,7 @@ export function evaluateEnvironmentPlantCorrelation(
     const assocSummary = generateNonCausalAssociationSummary({
       environmentMetric: 'TDS',
       environmentDirection: tdsDirection,
-      plantMetric: 'Visual Health Score',
+      plantMetric: 'Environmental Health Score',
       plantDirection: scoreDirection,
       associationType: assocType,
       associationStrength: strength,
@@ -461,13 +400,13 @@ export function evaluateEnvironmentPlantCorrelation(
     const farmerCopy = generateFarmerAssociationCopy({
       envLabel: 'Nutrient concentration (TDS)',
       envDeltaText: `${tdsDirection === 'rising' ? 'increased' : tdsDirection === 'falling' ? 'decreased' : 'remained steady'} to ${Math.round(currentTds)} PPM`,
-      plantLabel: 'Plant visual condition',
-      plantDeltaText: `${scoreDirection === 'declined' ? 'showed reduced vigor' : scoreDirection === 'improved' ? 'showed healthy improvement' : 'remained stable'}`,
+      plantLabel: 'Environmental health index',
+      plantDeltaText: `${scoreDirection === 'declined' ? 'showed reduced stability' : scoreDirection === 'improved' ? 'showed steady improvement' : 'remained stable'}`,
       assocType,
       isMultiSensor: isMultiSensorEvent,
       recommendation: tdsDirection === 'rising' && scoreDirection === 'declined'
         ? 'Dilute the nutrient reservoir with fresh water to bring TDS back to target levels.'
-        : 'Maintain regular nutrient monitoring and monitor leaf appearance tomorrow.',
+        : 'Maintain regular nutrient monitoring.',
     });
 
     associations.push({
@@ -479,8 +418,8 @@ export function evaluateEnvironmentPlantCorrelation(
       environmentValue: currentTds,
       environmentBaseline: plantProfile?.baseline?.initialTDS,
       environmentDirection: tdsDirection,
-      plantMetric: 'visualHealthScore',
-      plantLabel: 'Visual Health Score',
+      plantMetric: 'environmentalHealth',
+      plantLabel: 'Environmental Health Score',
       plantValue: currentScore,
       plantBaseline: plantProfile?.baseline?.initialHealthScore,
       plantDirection: scoreDirection,
@@ -494,7 +433,7 @@ export function evaluateEnvironmentPlantCorrelation(
       confidenceReason: isStatistical
         ? `Computed Pearson correlation across ${pairLength} time-aligned data points.`
         : `Qualitative pairing evaluated across ${pairLength} points (minimum 5 needed for numerical r-value).`,
-      dataQuality: invalidOpticalObs.length > 0 ? 'degraded' : 'good',
+      dataQuality: 'good',
       confoundingFactors: isMultiSensorEvent ? [confoundingFactors[0]] : [],
       evidenceIds: [],
       relatedObservationIds: validPairs.map(p => p.observationId),
@@ -504,9 +443,9 @@ export function evaluateEnvironmentPlantCorrelation(
     });
   }
 
-  // Evaluate Water Level vs Visual Health / Canopy
-  if (waterVals.length >= config.minPairsForTrend && (scoreVals.length >= config.minPairsForTrend || canopyVals.length >= config.minPairsForTrend)) {
-    const pairLength = Math.min(waterVals.length, scoreVals.length > 0 ? scoreVals.length : canopyVals.length);
+  // Evaluate Water Level vs Environmental Health
+  if (waterVals.length >= config.minPairsForTrend && scoreVals.length >= config.minPairsForTrend) {
+    const pairLength = Math.min(waterVals.length, scoreVals.length);
     const subWater = waterVals.slice(-pairLength);
     const subScore = scoreVals.slice(-pairLength);
 
@@ -524,8 +463,6 @@ export function evaluateEnvironmentPlantCorrelation(
     let assocType: EnvironmentAssociationType = 'NO_CLEAR_ASSOCIATION';
     if (waterDirection !== 'stable' && scoreDirection === 'stable') {
       assocType = 'ENVIRONMENT_ONLY_CHANGE';
-    } else if (waterDirection === 'stable' && scoreDirection !== 'stable') {
-      assocType = 'PLANT_ONLY_CHANGE';
     } else if (waterDirection !== 'stable' && scoreDirection !== 'stable') {
       assocType = isStatistical && strength !== 'none' ? 'TEMPORAL_ASSOCIATION' : 'COINCIDENT_CHANGE';
     }
@@ -536,7 +473,7 @@ export function evaluateEnvironmentPlantCorrelation(
     const assocSummary = generateNonCausalAssociationSummary({
       environmentMetric: 'Water Level',
       environmentDirection: waterDirection,
-      plantMetric: 'Visual Health Score',
+      plantMetric: 'Environmental Health Score',
       plantDirection: scoreDirection,
       associationType: assocType,
       associationStrength: strength,
@@ -547,8 +484,8 @@ export function evaluateEnvironmentPlantCorrelation(
     const farmerCopy = generateFarmerAssociationCopy({
       envLabel: 'Reservoir water level',
       envDeltaText: `${waterDirection === 'falling' ? 'decreased' : waterDirection === 'rising' ? 'increased' : 'remained steady'} to ${Math.round(currentWater)}%`,
-      plantLabel: 'Plant canopy and vigor',
-      plantDeltaText: `${scoreDirection === 'declined' ? 'showed slight stress' : 'remained stable'}`,
+      plantLabel: 'System health balance',
+      plantDeltaText: `${scoreDirection === 'declined' ? 'showed mild drop' : 'remained stable'}`,
       assocType,
       isMultiSensor: isMultiSensorEvent,
       recommendation: waterDirection === 'falling' && currentWater < 25
@@ -565,8 +502,8 @@ export function evaluateEnvironmentPlantCorrelation(
       environmentValue: currentWater,
       environmentBaseline: plantProfile?.baseline?.initialWaterLevel,
       environmentDirection: waterDirection,
-      plantMetric: 'visualHealthScore',
-      plantLabel: 'Visual Health Score',
+      plantMetric: 'environmentalHealth',
+      plantLabel: 'Environmental Health Score',
       plantValue: currentScore,
       plantBaseline: plantProfile?.baseline?.initialHealthScore,
       plantDirection: scoreDirection,
@@ -590,7 +527,7 @@ export function evaluateEnvironmentPlantCorrelation(
     });
   }
 
-  // Evaluate pH vs Visual Health
+  // Evaluate pH vs Environmental Health
   if (phVals.length >= config.minPairsForTrend && scoreVals.length >= config.minPairsForTrend) {
     const pairLength = Math.min(phVals.length, scoreVals.length);
     const subPh = phVals.slice(-pairLength);
@@ -606,8 +543,6 @@ export function evaluateEnvironmentPlantCorrelation(
     let assocType: EnvironmentAssociationType = 'NO_CLEAR_ASSOCIATION';
     if (phDirection !== 'stable' && scoreDirection === 'stable') {
       assocType = 'ENVIRONMENT_ONLY_CHANGE';
-    } else if (phDirection === 'stable' && scoreDirection !== 'stable') {
-      assocType = 'PLANT_ONLY_CHANGE';
     } else if (phDirection !== 'stable' && scoreDirection !== 'stable') {
       assocType = isStatistical && strength !== 'none' ? 'TEMPORAL_ASSOCIATION' : 'COINCIDENT_CHANGE';
     }
@@ -622,7 +557,7 @@ export function evaluateEnvironmentPlantCorrelation(
     const assocSummary = generateNonCausalAssociationSummary({
       environmentMetric: 'pH',
       environmentDirection: phDirection,
-      plantMetric: 'Visual Health Score',
+      plantMetric: 'Environmental Health Score',
       plantDirection: scoreDirection,
       associationType: assocType,
       associationStrength: strength,
@@ -633,8 +568,8 @@ export function evaluateEnvironmentPlantCorrelation(
     const farmerCopy = generateFarmerAssociationCopy({
       envLabel: 'Solution pH',
       envDeltaText: `${phDirection === 'rising' ? 'drifted upward' : phDirection === 'falling' ? 'drifted downward' : 'remained steady'} to ${currentPh.toFixed(2)}`,
-      plantLabel: 'Plant visual vigor',
-      plantDeltaText: `${scoreDirection === 'declined' ? 'showed mild stress' : 'remained stable'}`,
+      plantLabel: 'System health index',
+      plantDeltaText: `${scoreDirection === 'declined' ? 'showed mild drop' : 'remained stable'}`,
       assocType,
       isMultiSensor: isMultiSensorEvent,
       recommendation: currentPh > 6.8 || currentPh < 5.2
@@ -651,8 +586,8 @@ export function evaluateEnvironmentPlantCorrelation(
       environmentValue: currentPh,
       environmentBaseline: plantProfile?.baseline?.initialPH,
       environmentDirection: phDirection,
-      plantMetric: 'visualHealthScore',
-      plantLabel: 'Visual Health Score',
+      plantMetric: 'environmentalHealth',
+      plantLabel: 'Environmental Health Score',
       plantValue: currentScore,
       plantBaseline: plantProfile?.baseline?.initialHealthScore,
       plantDirection: scoreDirection,
@@ -687,11 +622,9 @@ export function evaluateEnvironmentPlantCorrelation(
 
   // 7. Determine Primary Association & Overall Status
   let primaryAssociation: EnvironmentPlantAssociation | null = null;
-  // Prefer strongest association with significant delta or lagged
   const candidates = [...associations, ...laggedAssociations];
   if (candidates.length > 0) {
     candidates.sort((a, b) => {
-      // Prioritize conflicting evidence or strong associations
       if (a.associationType === 'CONFLICTING_EVIDENCE') return -1;
       if (b.associationType === 'CONFLICTING_EVIDENCE') return 1;
       const rank = { strong: 4, moderate: 3, weak: 2, none: 1 };
@@ -723,9 +656,8 @@ export function evaluateEnvironmentPlantCorrelation(
     };
   }
 
-  // Farmer Headlines
-  let farmerHeadline = 'Plant condition and growing environment are in steady equilibrium';
-  let farmerWhy = 'Both water parameters and visual canopy health have remained stable within nominal ranges.';
+  let farmerHeadline = 'Hydroponic environment and nutrient balance are in steady equilibrium';
+  let farmerWhy = 'Water level, TDS, and pH parameters have remained stable within optimal ranges.';
   let farmerAction = 'Continue routine system monitoring.';
 
   if (primaryAssociation) {
@@ -752,7 +684,7 @@ export function evaluateEnvironmentPlantCorrelation(
 }
 
 /**
- * Detect delayed (lagged) environmental shifts that preceded a visual plant change.
+ * Detect delayed (lagged) environmental shifts that preceded a health score change.
  */
 function detectLaggedAssociations(params: {
   plantId: string;
@@ -769,25 +701,21 @@ function detectLaggedAssociations(params: {
   const latest = pairedData[pairedData.length - 1];
   const previous = pairedData[0];
 
-  // Check if plant visual health recently declined
-  const scoreDrop = (previous.visualHealthScore || 0) - (latest.visualHealthScore || 0);
+  const scoreDrop = (previous.healthScore || 0) - (latest.healthScore || 0);
   if (scoreDrop < config.shifts.healthScoreDeltaSignificant) {
     return laggedAssocs;
   }
 
-  // Search historical sensors for an earlier anomaly or excursion
   for (const lagHours of config.lagWindowsHours) {
     const lagMs = lagHours * 60 * 60 * 1000;
     const targetTime = latest.timestamp - lagMs;
 
-    // Find sensor readings in targetTime window (+/- 2h)
     const windowReadings = sensorHistory.filter(r =>
       Math.abs(r.timestamp - targetTime) <= 2 * 60 * 60 * 1000
     );
 
     if (windowReadings.length === 0) continue;
 
-    // Check for high TDS or extreme pH in that lagged window
     const tdsValsWindow = windowReadings.map(r => r.tds).filter((v): v is number => v !== undefined);
     const phValsWindow = windowReadings.map(r => r.ph).filter((v): v is number => v !== undefined);
     const maxTds = tdsValsWindow.length > 0 ? Math.max(...tdsValsWindow) : 0;
@@ -799,7 +727,7 @@ function detectLaggedAssociations(params: {
       const envLabel = metric === 'tds' ? 'TDS spike' : 'pH drift';
       const envVal = metric === 'tds' ? maxTds : (minPh < 5.4 ? minPh : maxPh);
 
-      const summary = `A ${envLabel} (${envVal}) preceded the observed decline in plant health score by approximately ${lagHours} hours. This temporal sequence is consistent with a delayed plant stress response.`;
+      const summary = `A ${envLabel} (${envVal}) preceded the observed decline in environmental health score by approximately ${lagHours} hours. This temporal sequence is consistent with a delayed solution imbalance.`;
 
       laggedAssocs.push({
         id: `assoc-lag-${lagHours}h-${Date.now()}`,
@@ -810,9 +738,9 @@ function detectLaggedAssociations(params: {
         environmentValue: envVal,
         environmentBaseline: metric === 'tds' ? plantProfile?.baseline?.initialTDS : plantProfile?.baseline?.initialPH,
         environmentDirection: 'rising',
-        plantMetric: 'visualHealthScore',
-        plantLabel: 'Visual Health Score',
-        plantValue: latest.visualHealthScore,
+        plantMetric: 'environmentalHealth',
+        plantLabel: 'Environmental Health Score',
+        plantValue: latest.healthScore,
         plantBaseline: plantProfile?.baseline?.initialHealthScore,
         plantDirection: 'declined',
         timeWindow: 'recent_trend',
@@ -822,7 +750,7 @@ function detectLaggedAssociations(params: {
         correlationMethod: 'qualitative_pairing',
         sampleSize: pairedData.length,
         confidence: 'MODERATE',
-        confidenceReason: `Sensor excursion detected ~${lagHours} hours prior to recorded visual score decline.`,
+        confidenceReason: `Sensor excursion detected ~${lagHours} hours prior to recorded environmental health score decline.`,
         dataQuality: 'good',
         confoundingFactors: [],
         evidenceIds: [],
@@ -830,13 +758,13 @@ function detectLaggedAssociations(params: {
         summary,
         farmerSummary: {
           whatChanged: `A ${envLabel} occurred approximately ${lagHours} hours ago.`,
-          whatHappenedTogether: `Plant visual condition declined following that earlier environmental change.`,
-          whatItMeans: `Plants often take several hours to display visible leaf stress after nutrient solution changes.`,
+          whatHappenedTogether: `Environmental health index declined following that earlier change.`,
+          whatItMeans: `Solution parameter shifts can compound over several hours before stabilizing.`,
           whatToDo: `Inspect reservoir parameters and verify whether the solution has stabilized.`,
         },
         createdAt: Date.now(),
       });
-      break; // Found the primary lag window
+      break;
     }
   }
 
@@ -869,10 +797,7 @@ function generateNonCausalAssociationSummary(params: {
 
   switch (associationType) {
     case 'ENVIRONMENT_ONLY_CHANGE':
-      return `${environmentMetric} ${environmentDirection} during this period, while ${plantMetric} remained stable. No immediate plant visual change was observed alongside this environmental movement.`;
-
-    case 'PLANT_ONLY_CHANGE':
-      return `${plantMetric} ${plantDirection} during this period, while ${environmentMetric} remained stable. This indicates visual change occurred without a corresponding shift in measured solution telemetry.`;
+      return `${environmentMetric} ${environmentDirection} during this period, while ${plantMetric} remained stable.`;
 
     case 'TEMPORAL_ASSOCIATION': {
       const coeffText = coefficient !== undefined ? ` (r = ${coefficient.toFixed(3)})` : '';
@@ -886,7 +811,7 @@ function generateNonCausalAssociationSummary(params: {
       return `${environmentMetric} shift preceded the change in ${plantMetric} by approximately ${lagHours || 24} hours.`;
 
     case 'CONFLICTING_EVIDENCE':
-      return `Sensor telemetry and visual plant metrics present conflicting indications: environmental telemetry indicates notable stress while plant visual vigor remains optimal, or vice versa.`;
+      return `Sensor telemetry indicates environmental parameters are outside target bounds while composite stability score remains nominal, or vice versa.`;
 
     case 'NO_CLEAR_ASSOCIATION':
     default:
@@ -921,19 +846,15 @@ function generateFarmerAssociationCopy(params: {
     recommendation,
   } = params;
 
-  let whatChanged = `${envLabel} ${envDeltaText}.`;
+  const whatChanged = `${envLabel} ${envDeltaText}.`;
   let whatHappenedTogether = `${plantLabel} ${plantDeltaText} around the same time.`;
-  let whatItMeans = `The environmental reading and the plant's appearance changed during the same window.`;
+  let whatItMeans = `The environmental reading and system health balance changed during the same window.`;
 
   if (assocType === 'ENVIRONMENT_ONLY_CHANGE') {
-    whatHappenedTogether = `${plantLabel} stayed steady without noticeable visual change.`;
-    whatItMeans = `The solution changed, but your plant has not shown any visible stress from it so far.`;
-  } else if (assocType === 'PLANT_ONLY_CHANGE') {
-    whatChanged = `${plantLabel} ${plantDeltaText}.`;
-    whatHappenedTogether = `${envLabel} stayed steady in the reservoir.`;
-    whatItMeans = `The plant's appearance shifted even though water and nutrient levels remained unchanged.`;
+    whatHappenedTogether = `${plantLabel} stayed steady without instability.`;
+    whatItMeans = `The solution shifted, but overall environmental stability has remained resilient so far.`;
   } else if (assocType === 'CONFLICTING_EVIDENCE') {
-    whatItMeans = `The sensors and the camera tell different stories. The water solution readings are far from target, but your plant still looks green and healthy.`;
+    whatItMeans = `Water solution readings are outside normal bounds, but overall target equilibrium remains partially compensated.`;
   } else if (isMultiSensor) {
     whatItMeans = `Multiple water and nutrient readings changed together. In hydroponics, several factors moving at once make it important to check the whole system rather than just one reading.`;
   }

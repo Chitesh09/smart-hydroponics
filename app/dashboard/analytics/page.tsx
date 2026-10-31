@@ -157,12 +157,13 @@ export default function AnalyticsPage() {
     if (history.length === 0 && observations.length === 0) return;
 
     let csvContent = 'data:text/csv;charset=utf-8,';
-    csvContent += 'Timestamp,Plant ID,Observation Type,pH Level,TDS (PPM),Water Level (%),Plant Species,Visual Health Score\n';
+    csvContent += 'Timestamp,Plant ID,Observation Type,pH Level,TDS (PPM),Water Level (%),Plant Species,Health Score\n';
 
     // Export observations first
     observations.forEach((obs) => {
       const timeStr = new Date(obs.timestamp).toLocaleString();
-      const row = `"${timeStr}","${obs.plantId || activeProfile.plantId}","Observation Checkpoint",${obs.ph?.toFixed(2) || ''},${obs.tds?.toFixed(1) || ''},${obs.waterLevel?.toFixed(1) || ''},"${obs.plantSpecies || plantDisplayName}",${obs.visualHealthScore || ''}`;
+      const score = obs.environmentalHealthScore ?? obs.overallHealthScore ?? '';
+      const row = `"${timeStr}","${obs.plantId || activeProfile.plantId}","Observation Checkpoint",${obs.ph?.toFixed(2) || ''},${obs.tds?.toFixed(1) || ''},${obs.waterLevel?.toFixed(1) || ''},"${obs.plantSpecies || plantDisplayName}",${score}`;
       csvContent += row + '\n';
     });
 
@@ -690,7 +691,7 @@ export default function AnalyticsPage() {
                   <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thTimestamp}</th>
                   {!isFarmer && <th style={{ padding: '10px 12px', fontWeight: 600 }}>Plant ID</th>}
                   <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thSpecimen}</th>
-                  <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thVisualHealth}</th>
+                  <th style={{ padding: '10px 12px', fontWeight: 600 }}>{isFarmer ? (isKn ? 'ಆರೋಗ್ಯ ಸ್ಥಿತಿ' : 'Health Status') : (isKn ? 'ಆರೋಗ್ಯ ಸ್ಕೋರ್' : 'Health Score')}</th>
                   <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thPh}</th>
                   <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thTds}</th>
                   <th style={{ padding: '10px 12px', fontWeight: 600 }}>{copy.analytics.thWater}</th>
@@ -700,6 +701,7 @@ export default function AnalyticsPage() {
               <tbody>
                 {observations.slice(0, 20).map((obs) => {
                   const isHealthy = obs.overallHealthScore && obs.overallHealthScore >= 80;
+                  const healthVal = obs.environmentalHealthScore ?? obs.overallHealthScore;
                   return (
                     <tr key={obs.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                       <td style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
@@ -714,10 +716,10 @@ export default function AnalyticsPage() {
                         {obs.plantSpecies || plantDisplayName}
                       </td>
                       <td style={{ padding: '10px 12px', color: 'var(--text-secondary)' }}>
-                        {obs.visualHealthScore
+                        {healthVal !== undefined
                           ? (isFarmer
-                              ? (obs.visualHealthScore >= 75 ? copy.analytics.qualitativeGood : copy.analytics.qualitativeAttention)
-                              : `${obs.visualHealthScore}/100`)
+                              ? (healthVal >= 75 ? copy.analytics.qualitativeGood : copy.analytics.qualitativeAttention)
+                              : `${healthVal}/100`)
                           : '--'}
                       </td>
                       <td style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>

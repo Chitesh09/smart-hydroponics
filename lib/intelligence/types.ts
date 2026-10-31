@@ -1,16 +1,17 @@
 // ============================================================
 // HydroSmart Multimodal Intelligence Engine — Core Types
-// Phase 1 to Phase 8 Unified Types
+// Sensor-Centric Precision Agronomic Intelligence
 // ============================================================
 
 export type ServiceStatus = 'active' | 'ready' | 'standby' | 'simulated' | 'error' | 'not_implemented';
 
-export type CameraStatus = 'idle' | 'requesting' | 'connected' | 'disconnected' | 'error' | 'unsupported';
-
-export interface CameraDevice {
-  deviceId: string;
-  label: string;
-}
+export type StructuredHealthState =
+  | 'HEALTHY'
+  | 'STABLE'
+  | 'ATTENTION'
+  | 'CRITICAL'
+  | 'RECOVERING'
+  | 'UNKNOWN';
 
 export interface CropTargetProfile {
   name: string;
@@ -24,37 +25,6 @@ export interface CropTargetProfile {
   optimalTempMax?: number;
 }
 
-export interface PlantCandidate {
-  id: string;
-  commonName: string;
-  scientificName: string;
-  family: string;
-  confidence: number; // 0 - 100%
-  description: string;
-  targetProfile: CropTargetProfile;
-}
-
-export interface PlantIdentificationResponse {
-  status: 'success' | 'low_confidence' | 'no_plant_detected' | 'unknown_plant' | 'model_unavailable' | 'scan_not_ready' | 'error';
-  primaryCandidate?: PlantCandidate;
-  rankedCandidates: PlantCandidate[];
-  overallConfidence: number; // 0 - 100%
-  confidenceLevel: 'high' | 'moderate' | 'low' | 'uncertain';
-  guidanceMessage: string;
-  timestamp: number;
-  imageReference?: string;
-  modelId?: string;
-  modelVersion?: string;
-  inferenceLatencyMs?: number;
-  extractedFeatures?: {
-    aspectRatio: number;
-    meanExG: number;
-    meanHue: number;
-    edgeComplexity: number;
-    canopyCoverage: number;
-  };
-}
-
 export interface PlantIdentity {
   plantId?: string;
   cropKey: string;
@@ -63,7 +33,6 @@ export interface PlantIdentity {
   family?: string;
   confidence?: number;
   identificationTimestamp?: number;
-  imageReference?: string;
   plantedTimestamp?: number;
   growthStage?: 'germination' | 'seedling' | 'vegetative' | 'flowering' | 'fruiting' | 'harvest_ready';
   targetProfile: CropTargetProfile;
@@ -85,13 +54,11 @@ export interface PlantProfile {
   observationCount: number;
   growthStage?: 'germination' | 'seedling' | 'vegetative' | 'flowering' | 'fruiting' | 'harvest_ready';
   targetProfile?: CropTargetProfile;
-  lastVisualAssessment?: VisualHealthAnalysisResult;
-  lastVisualAssessmentAt?: number;
   healthConfidence?: 'high' | 'moderate' | 'low' | 'unknown';
   activeAnomaly?: string;
   recoveryStatus?: 'recovering' | 'stable' | 'deteriorating' | 'none';
 
-  // Phase 8 Digital Profile Extended Structures
+  // Digital Profile Extended Structures
   lifecycleState?: PlantLifecycleState;
   identificationStatus?: PlantIdentificationStatus;
   baselineStatus?: BaselineStatus;
@@ -104,26 +71,6 @@ export interface PlantProfile {
   environment?: PlantProfileEnvironment;
   completeness?: ProfileCompleteness;
   metadata?: PlantProfileMetadata;
-}
-
-export interface VisualAnomaly {
-  type: string;
-  description: string;
-  confidence: number;
-  severity: 'low' | 'medium' | 'high';
-  affectedRegion?: string;
-}
-
-export interface VisualAnalysisResult {
-  status: ServiceStatus;
-  timestamp: number;
-  speciesIdentified?: string;
-  speciesConfidence?: number;
-  visualHealthScore?: number; // 0-100
-  canopyCoveragePercent?: number;
-  leafColorAssessment?: 'healthy_green' | 'pale_yellow' | 'chlorosis' | 'necrosis' | 'unknown';
-  anomaliesDetected?: VisualAnomaly[];
-  message?: string;
 }
 
 export interface PredictionResult {
@@ -148,8 +95,8 @@ export interface EnvironmentalAssessment {
 
 export interface AnomalyReport {
   id: string;
-  type?: 'ph' | 'tds' | 'water_level' | 'visual_stress' | 'system' | string;
-  category?: 'ph' | 'tds' | 'water_level' | 'visual_stress' | 'system' | 'environmental' | string;
+  type?: 'ph' | 'tds' | 'water_level' | 'system' | string;
+  category?: 'ph' | 'tds' | 'water_level' | 'system' | 'environmental' | string;
   severity: 'warning' | 'critical';
   title: string;
   description: string;
@@ -163,7 +110,7 @@ export interface AnomalyReport {
 
 export interface RecommendationItem {
   id: string;
-  category: 'nutrient' | 'ph_balance' | 'ph' | 'water' | 'lighting' | 'inspection' | string;
+  category: 'nutrient' | 'ph_balance' | 'ph' | 'water' | 'hardware' | 'inspection' | string;
   priority: 'low' | 'medium' | 'high' | 'immediate' | 'urgent';
   title: string;
   action: string;
@@ -177,7 +124,6 @@ export interface PlantHealthReport {
   overallHealthScore: number; // 0-100
   healthState: 'optimal' | 'warning' | 'critical';
   environmentalScore: number;
-  visualScore?: number;
   summary: string;
 }
 
@@ -188,54 +134,11 @@ export type DemoScenario =
   | 'water_depletion'
   | 'sensor_anomaly';
 
-import {
-  PlantDetectionResult,
-  PlantPresenceState,
-  PlantDetectorConfig,
-  PLANT_DETECTOR_CONFIG,
-  PlantDetectorDiagnostics,
-} from '@/lib/vision/plantDetector';
-import {
-  VisualHealthAnalysisResult,
-  VisualHealthState,
-  StructuredHealthState,
-  VisualScoreBreakdown,
-  VisualStressIndicator
-} from '@/lib/vision/plantHealthAnalyzer';
-import { VisualChangeDeltas } from '@/lib/intelligence/visualBaselineEngine';
-
-export type {
-  PlantDetectionResult,
-  PlantPresenceState,
-  PlantDetectorConfig,
-  PlantDetectorDiagnostics,
-  VisualHealthAnalysisResult,
-  VisualHealthState,
-  StructuredHealthState,
-  VisualScoreBreakdown,
-  VisualStressIndicator,
-  VisualChangeDeltas
-};
-export { PLANT_DETECTOR_CONFIG };
-
 // ============================================================
-// Phase 5: Multimodal Health Engine Types
+// Multimodal & Sensor Health Engine Types
 // ============================================================
 
 export type HealthTrend = 'improving' | 'stable' | 'declining' | 'insufficient_data';
-
-export interface CameraHealthInput {
-  isPlantDetected?: boolean;
-  speciesName?: string;
-  speciesConfidence?: number;
-  visualHealthScore?: number;
-  visualHealthState?: VisualHealthState;
-  canopyCoveragePercent?: number;
-  vegetationIndex?: number;
-  chlorosisYellowPercent?: number;
-  necroticBrownPercent?: number;
-  indicators?: VisualStressIndicator[];
-}
 
 export interface ESP32HealthInput {
   ph?: number;
@@ -248,7 +151,6 @@ export interface ESP32HealthInput {
 
 export interface HistoricalHealthInput {
   previousObservations: PlantObservation[];
-  canopyDeltaPercent?: number;
   phDriftPerHour?: number;
   tdsDriftPerHour?: number;
   scoreTrajectory?: HealthTrend;
@@ -257,42 +159,36 @@ export interface HistoricalHealthInput {
 export interface MultimodalHealthAssessment {
   timestamp: number;
   overallScore: number; // 0 - 100
-  visualState: VisualHealthState;
   environmentalState: 'optimal' | 'warning' | 'critical';
   overallHealthState: 'optimal' | 'warning' | 'critical';
   trend: HealthTrend;
   anomalies: string[];
   observations: string[];     // Raw sensory facts
-  interpretations: string[];  // Cross-domain evaluated relationships
-  explanations: string[];     // Agronomic reasoning without definitive disease claims
-  confidence: number;         // 0 - 100% based on active sensor modalities
+  interpretations: string[];  // Evaluated relationships
+  explanations: string[];     // Agronomic reasoning
+  confidence: number;         // 0 - 100% based on active sensor telemetry
 }
 
 // ============================================================
-// Phase 6: Plant Growth Tracking & Memory Types
+// Plant Growth & Memory Types
 // ============================================================
 
 export interface PlantGrowthMetrics {
-  initialCanopyCoverage: number;    // % on Day 1
-  latestCanopyCoverage: number;     // % current
-  cumulativeGrowthDelta: number;    // +% or -% change
-  dailyGrowthVelocity: number;      // %/day
-  daysMonitored: number;            // Total days span
+  cumulativeGrowthDelta: number;
+  dailyGrowthVelocity: number;
+  daysMonitored: number;
   growthState: 'expanding' | 'steady' | 'contracting' | 'insufficient_data';
   disclaimer: string;
 }
 
 export interface PlantJourneyMilestone {
   id: string;
-  dayNumber: number;               // Day 1, Day 7, Day 14
-  dayLabel: string;                // "Day 1 · Initial Baseline"
-  dateString: string;              // "Aug 8, 2026"
+  dayNumber: number;
+  dayLabel: string;
+  dateString: string;
   timestamp: number;
-  imageReference?: string;
   healthScore: number;
   healthState: 'optimal' | 'warning' | 'critical';
-  canopyCoveragePercent?: number;
-  canopyDeltaPercent?: number;      // Change from Day 1
   ph?: number;
   tds?: number;
   waterLevel?: number;
@@ -307,7 +203,7 @@ export interface PlantMemoryAnswers {
 }
 
 // ============================================================
-// Phase 7: Predictive Analytics & Recommendation Engine Types
+// Predictive Analytics & Recommendation Engine Types
 // ============================================================
 
 export interface ParameterPrediction {
@@ -315,15 +211,15 @@ export interface ParameterPrediction {
   label: string;
   currentValue: number;
   unit: string;
-  driftPerDay: number;              // Rate of change (ΔUnit/day)
+  driftPerDay: number;
   trendDirection: 'rising' | 'falling' | 'stable';
   targetMin: number;
   targetMax: number;
   isInsideTarget: boolean;
-  estimatedDaysToThreshold: number | null; // e.g. 3.4 days, or null if stable/improving
+  estimatedDaysToThreshold: number | null;
   thresholdType: 'depletion_min' | 'toxicity_max' | 'critical_water' | 'none';
   forecastSummary: string;
-  confidenceScore: number;          // 0 - 100%
+  confidenceScore: number;
 }
 
 export interface StatisticalAnomalyResult {
@@ -331,10 +227,10 @@ export interface StatisticalAnomalyResult {
   metric: 'ph' | 'tds' | 'waterLevel';
   label: string;
   currentValue: number;
-  rollingMean: number;              // μ
-  standardDeviation: number;        // σ
-  zScore: number;                   // Z = (x - μ) / σ
-  isAnomaly: boolean;               // True if |Z| >= 2.0
+  rollingMean: number;
+  standardDeviation: number;
+  zScore: number;
+  isAnomaly: boolean;
   severity: 'nominal' | 'warning' | 'critical';
   rateOfChange: number;
   description: string;
@@ -353,7 +249,7 @@ export interface PredictiveAnalyticsResult {
 }
 
 // ============================================================
-// Phase 8: Context-Aware AI Plant Types
+// Context-Aware AI Plant Types
 // ============================================================
 
 export interface StructuredPlantContext {
@@ -365,14 +261,6 @@ export interface StructuredPlantContext {
     confidence?: number;
     growthStage: string;
     daysMonitored: number;
-  };
-  visualState: {
-    healthScore?: number;
-    healthState: VisualHealthState;
-    canopyCoveragePercent?: number;
-    vegetationIndex?: number;
-    indicators: string[];
-    isPlantDetected: boolean;
   };
   environment: {
     ph?: number;
@@ -393,7 +281,6 @@ export interface StructuredPlantContext {
   };
   historical: {
     totalObservations: number;
-    canopyGrowthDelta: number;
     longitudinalTrend: HealthTrend;
     overallHealthScore: number;
     activeAnomalies: string[];
@@ -420,41 +307,23 @@ export interface AIPlantMessage {
   sender: 'user' | 'plant';
   text: string;
   timestamp: number;
-  epistemicBadges?: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'>;
+  epistemicBadges?: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'>;
 }
 
 export interface AIPlantResponse {
   message: string;
-  epistemicBadges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'>;
+  epistemicBadges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'>;
   groundedFacts: string[];
 }
 
-// Unified Multimodal Observation Model
+// Unified Sensor Observation Model
 export interface PlantObservation {
   id: string;
-  plantId: string; // Foreign key linking to active PlantProfile
+  plantId: string;
   timestamp: number;
-  isBaselineSeed?: boolean; // Indicates calibration baseline vs live hardware telemetry
-  
-  // Multimodal Data Sources
-  imageReference?: string;
-  cameraActive: boolean;
-  
-  // Computer Vision Plant Detection Metrics
-  isPlantDetected?: boolean;
-  plantDetectionConfidence?: number; // 0 - 100%
-  canopyCoveragePercent?: number;
-  vegetationIndex?: number;
-  
-  // Visual Health & Stress Analysis
-  visualHealthScore?: number; // 0 - 100
-  visualHealthState?: VisualHealthState;
-  visualScoreBreakdown?: VisualScoreBreakdown;
-  visualIndicators?: string[];
-  healthConfidence?: 'high' | 'moderate' | 'low' | 'unknown';
-  baselineDeltas?: VisualChangeDeltas | null;
+  isBaselineSeed?: boolean;
 
-  // Sensor Telemetry (ESP32 or Simulator)
+  // Sensor Telemetry (ESP32 Web Serial or Simulator)
   ph?: number;
   tds?: number;
   waterLevel?: number;
@@ -469,40 +338,36 @@ export interface PlantObservation {
   // Environmental Assessment (Rule-based)
   environmentalHealthScore?: number;
   overallHealthScore?: number;
-  
-  // Multimodal Assessment Summary
-  multimodalAssessment?: MultimodalHealthAssessment;
+  healthStatus?: StructuredHealthState;
+  healthConfidence?: 'high' | 'moderate' | 'low' | 'unknown';
 
   // Anomaly & Action Summary
   anomalyDetected: boolean;
   activeAnomalies?: string[];
   recommendations?: string[];
 
-  // Phase 6 Multimodal Reasoning Event
+  // Reasoning Event Reference
   reasoningEvent?: PlantReasoningEvent;
 }
 
 // ============================================================
-// Phase 6: Multimodal Plant Reasoning & Evidence Model
+// Reasoning & Evidence Model
 // ============================================================
 
 export type PlantEvidenceSource =
-  | 'camera'
   | 'sensor'
   | 'history'
   | 'statistics'
-  | 'plant_profile';
+  | 'plant_profile'
+  | 'system';
 
 export type PlantEvidenceType =
-  | 'plant_presence'
   | 'species_identification'
-  | 'visual_health'
-  | 'visual_anomaly'
   | 'sensor_reading'
   | 'sensor_anomaly'
   | 'trend'
   | 'historical_change'
-  | 'growth_change';
+  | 'target_adherence';
 
 export type PlantEvidenceConfidence = 'high' | 'moderate' | 'low' | 'unverified';
 
@@ -549,18 +414,18 @@ export type ReasoningConfidenceLevel =
 
 export type MultimodalScenarioCode =
   | 'STABLE_EQUILIBRIUM'
-  | 'VISUAL_CHANGE_ONLY'
   | 'ENVIRONMENTAL_ANOMALY_ONLY'
   | 'CORRELATED_ENVIRONMENTAL_STRESS'
   | 'TEMPORAL_ASSOCIATION'
   | 'CONFLICTING_EVIDENCE'
   | 'SENSOR_UNAVAILABLE'
-  | 'CAMERA_UNAVAILABLE'
   | 'INSUFFICIENT_HISTORY'
-  | 'NO_PLANT_DETECTED'
-  | 'POOR_IMAGE_QUALITY'
   | 'UNKNOWN_SPECIES'
-  | 'RECOVERING_TRAJECTORY';
+  | 'RECOVERING_TRAJECTORY'
+  | 'VISUAL_CHANGE_ONLY'
+  | 'CAMERA_UNAVAILABLE'
+  | 'NO_PLANT_DETECTED'
+  | 'POOR_IMAGE_QUALITY';
 
 export interface PlantReasoningEvent {
   id: string;
@@ -570,17 +435,17 @@ export interface PlantReasoningEvent {
   plantState: StructuredHealthState;
   evidence: PlantEvidence[];
   sensorEvidence: Record<'ph' | 'tds' | 'waterLevel', SensorEvidence>;
-  observations: string[];     // Direct facts (what was seen or measured)
-  interpretations: string[];  // Plausible associations (without false causality)
-  recommendations: string[];  // Actionable steps for grower
+  observations: string[];
+  interpretations: string[];
+  recommendations: string[];
   confidence: ReasoningConfidenceLevel;
   contributingSignals: string[];
-  limitations: string[];      // Data gaps (e.g. "Sensor telemetry unavailable", "N=1 history")
-  conflictingSignals: string[]; // Disagreements (e.g. Visual healthy vs Sensor critical)
-  reasoningVersion: string;   // e.g. "hydrosmart-reasoning-v1"
-  primaryFarmerHeadline: string; // "Your plant is showing increased leaf yellowing"
-  primaryFarmerWhy: string;      // "The yellowing increased while the nutrient-solution readings changed"
-  primaryFarmerAction: string;   // "Check the nutrient solution and continue monitoring the plant"
+  limitations: string[];
+  conflictingSignals: string[];
+  reasoningVersion: string;
+  primaryFarmerHeadline: string;
+  primaryFarmerWhy: string;
+  primaryFarmerAction: string;
   confidenceScore?: number;
   farmerCopy?: {
     observableSummary: string;
@@ -591,17 +456,16 @@ export interface PlantReasoningEvent {
 }
 
 // ============================================================================
-// PHASE 7: "WHAT CHANGED?" INTELLIGENCE ENGINE TYPES
+// "WHAT CHANGED?" INTELLIGENCE ENGINE TYPES
 // ============================================================================
 
 export type ChangeCategory =
-  | 'visual'
   | 'sensor'
   | 'health'
-  | 'growth'
   | 'identity'
   | 'anomaly'
   | 'reasoning'
+  | 'system'
   | 'combined';
 
 export type ChangeDirection =
@@ -656,7 +520,7 @@ export interface PlantChangeEvent {
   suggestedCheck: string;
   requiresReview?: boolean;
   timestamp: number;
-  evidenceSource: 'camera' | 'esp32' | 'multimodal' | 'history' | 'system';
+  evidenceSource: 'esp32' | 'history' | 'system';
 }
 
 export type WhatChangedStatus =
@@ -679,10 +543,8 @@ export interface WhatChangedSummary {
   farmerWhy: string;
   farmerAction: string;
   events: PlantChangeEvent[];
-  visualChanges: PlantChangeEvent[];
   sensorChanges: PlantChangeEvent[];
   healthChanges: PlantChangeEvent[];
-  growthChanges: PlantChangeEvent[];
   anomalyChanges: PlantChangeEvent[];
   identityChanges: PlantChangeEvent[];
   reasoningChanges: PlantChangeEvent[];
@@ -692,14 +554,13 @@ export interface WhatChangedSummary {
     tds: SensorAvailabilityState;
     waterLevel: SensorAvailabilityState;
   };
-  cameraConfidence: ChangeConfidence;
   observationCount: number;
   timeDeltaHours?: number;
   limitations: string[];
 }
 
 // ============================================================================
-// PHASE 8: PLANT DIGITAL PROFILE & LIFECYCLE INTELLIGENCE TYPES
+// PLANT DIGITAL PROFILE & LIFECYCLE INTELLIGENCE TYPES
 // ============================================================================
 
 export type PlantIdentificationStatus =
@@ -740,8 +601,8 @@ export interface ProfileCompletenessCategory {
 
 export interface ProfileCompleteness {
   status: ProfileCompletenessStatus;
-  score: number; // 0 - 100
-  overallScore?: number; // 0 - 100
+  score: number;
+  overallScore?: number;
   categories: {
     identity: ProfileCompletenessCategory;
     baseline: ProfileCompletenessCategory;
@@ -812,7 +673,6 @@ export interface PlantProfileCurrentState {
   latestReasoningEventId?: string;
   reasoningSummary?: string;
   currentGrowthState?: 'expanding' | 'steady' | 'contracting' | 'insufficient_data';
-  visualHealthScore?: number;
 }
 
 export interface PlantProfileStatistics {
@@ -828,7 +688,6 @@ export interface PlantProfileBaseline {
   baselineCreatedAt?: number;
   baselineStatus: BaselineStatus;
   isEstablished: boolean;
-  initialCanopyCoverage?: number;
   initialHealthScore?: number;
   initialPH?: number;
   initialTDS?: number;
@@ -836,8 +695,6 @@ export interface PlantProfileBaseline {
 }
 
 export interface PlantProfileGrowth {
-  latestCanopyCoverage?: number;
-  latestPlantArea?: number;
   cumulativeGrowthDelta?: number;
   growthTrend: 'expanding' | 'steady' | 'contracting' | 'insufficient_data';
   growthConfidence: 'HIGH' | 'MODERATE' | 'LOW';
@@ -866,12 +723,13 @@ export interface PlantProfileMetadata {
 }
 
 // ============================================================================
-// PHASE 9: ENVIRONMENT <-> PLANT CORRELATION INTELLIGENCE TYPES
+// ENVIRONMENT <-> TARGET PROFILE CORRELATION INTELLIGENCE TYPES
 // ============================================================================
 
 export type EnvironmentAssociationType =
   | 'ENVIRONMENT_ONLY_CHANGE'
   | 'PLANT_ONLY_CHANGE'
+  | 'TARGET_DEVIATION'
   | 'COINCIDENT_CHANGE'
   | 'TEMPORAL_ASSOCIATION'
   | 'LAGGED_ASSOCIATION'
@@ -912,7 +770,7 @@ export interface EnvironmentPlantAssociation {
   environmentValue?: number;
   environmentBaseline?: number;
   environmentDirection: 'rising' | 'falling' | 'stable' | 'unavailable';
-  plantMetric: 'visualHealthScore' | 'canopyCoverage' | 'chlorosis' | 'necrosis' | 'healthState';
+  plantMetric: 'targetEnvelopeAdherence' | 'solutionStability' | 'environmentalHealth' | 'healthState';
   plantLabel: string;
   plantValue?: number | string;
   plantBaseline?: number | string;
@@ -921,7 +779,7 @@ export interface EnvironmentPlantAssociation {
   lagHours?: number;
   associationType: EnvironmentAssociationType;
   associationStrength: AssociationStrength;
-  correlationCoefficient?: number; // Validly calculated Pearson r or Spearman rho
+  correlationCoefficient?: number;
   correlationMethod: CorrelationMethod;
   sampleSize: number;
   confidence: AssociationConfidenceLevel;
@@ -968,22 +826,22 @@ export interface CorrelationAnalysisSummary {
 }
 
 // ============================================================================
-// PHASE 10: CONFIDENCE-AWARE PLANT ALERTS & ACTIONABLE NOTIFICATIONS
+// CONFIDENCE-AWARE SENSOR ALERTS & ACTIONABLE NOTIFICATIONS
 // ============================================================================
 
 export type PlantAlertSeverity = 'INFO' | 'ATTENTION' | 'URGENT';
 
 export type PlantAlertCategory =
   | 'PLANT_HEALTH'
-  | 'VISUAL_ANOMALY'
   | 'ENVIRONMENT'
   | 'WATER_LEVEL'
   | 'PH'
   | 'TDS'
-  | 'GROWTH'
   | 'RECOVERY'
+  | 'DATA_QUALITY'
   | 'MULTIMODAL'
-  | 'DATA_QUALITY';
+  | 'VISUAL_ANOMALY'
+  | 'GROWTH';
 
 export type PlantAlertStatus =
   | 'DETECTED'
@@ -995,17 +853,13 @@ export type PlantAlertStatus =
 export type PlantAlertConfidence = 'HIGH' | 'MODERATE' | 'LOW' | 'INSUFFICIENT';
 
 export type PlantAlertTrigger =
-  | 'visual_health_transition'
-  | 'visual_anomaly'
   | 'sensor_out_of_range'
   | 'sensor_baseline_deviation'
   | 'sensor_stale'
   | 'sensor_missing'
   | 'phase9_association'
   | 'what_changed'
-  | 'multimodal'
   | 'data_quality'
-  | 'growth_decline'
   | 'recovery';
 
 export interface PlantAlert {
@@ -1039,7 +893,7 @@ export interface PlantAlert {
   lastDetectedAt: number;
   persistenceWindowMs: number;
   recommendedAction: string;
-  source: 'visual' | 'sensor' | 'reasoning' | 'correlation' | 'system';
+  source: 'sensor' | 'reasoning' | 'correlation' | 'system';
   dismissedAt?: number;
   resolvedAt?: number;
   hysteresisThreshold?: number;
@@ -1057,4 +911,3 @@ export interface PlantAlertSummary {
   hasAnyAlert: boolean;
   primaryAlert: PlantAlert | null;
 }
-

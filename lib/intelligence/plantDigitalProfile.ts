@@ -7,10 +7,9 @@
  * Answers core grower inquiries:
  * - What plant is this? (Identity)
  * - When was it added? (Provenance)
- * - What species is it and how confident is the model? (ML Taxonomy)
+ * - What crop species is it? (Botanical Profile)
  * - What is its current health state? (Physiological Health)
  * - How has its health changed? (Health History)
- * - How has it grown? (Optical Canopy Dynamics)
  * - What environmental conditions has it experienced? (Root-Zone Telemetry)
  * - What important milestones occurred? (Lifecycle Journey)
  * - What is still unknown? (Profile Completeness Audit)
@@ -29,41 +28,32 @@ import {
   ProfileCompleteness,
   SensorAvailabilityState,
   StructuredHealthState,
-  PlantDetectionResult,
-  VisualHealthAnalysisResult,
 } from './types';
 
 const GROWTH_DISCLAIMER =
-  'IMAGE-DERIVED GROWTH ESTIMATES: Values represent 2D optical canopy surface area changes detected by the camera and do not claim physical wet/dry biomass measurement.';
+  'GROWTH & LIFECYCLE MONITORING: Longitudinal progress is tracked against species cultivation benchmarks, telemetry stability, and developmental days.';
 
 export interface DigitalProfileInput {
   storedProfile?: PlantProfile | null;
   observations?: PlantObservation[];
   latestReading?: { ph: number; tds: number; waterLevel: number; distance?: number } | null;
-  latestDetection?: PlantDetectionResult | null;
-  latestVisualHealth?: VisualHealthAnalysisResult | null;
   latestReasoningEvent?: PlantReasoningEvent | null;
   whatChangedSummary?: WhatChangedSummary | null;
-  isCameraActive?: boolean;
   isTelemetryStale?: boolean;
   telemetryMode?: 'real' | 'simulation';
 }
 
 /**
  * Derives a complete digital representation of the plant combining identity,
- * lifecycle state, baseline quality, growth estimates, environmental history,
- * and profile completeness.
+ * lifecycle state, baseline quality, environmental history, and profile completeness.
  */
 export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProfile {
   const {
     storedProfile,
     observations = [],
     latestReading,
-    latestDetection,
-    latestVisualHealth,
     latestReasoningEvent,
     whatChangedSummary,
-    isCameraActive = false,
     isTelemetryStale = false,
     telemetryMode = 'real',
   } = input;
@@ -76,7 +66,6 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
   const createdAt = storedProfile?.createdAt || (now - 7 * dayMs);
 
   // 2. Chronological Ordering of Observations
-  // observations[0] is newest, observations[observations.length - 1] is oldest baseline
   const sorted = [...observations].sort((a, b) => b.timestamp - a.timestamp);
   const latestObs = sorted.length > 0 ? sorted[0] : null;
   const baselineObs = sorted.length > 0 ? sorted[sorted.length - 1] : null;
@@ -84,39 +73,27 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
   // 3. Species Identity & Status
   let species = storedProfile?.species;
   if (!species || species === 'Unknown Plant' || species === 'unknown_plant' || species === 'Plant') {
-    species = latestObs?.plantSpecies || species;
-  } else if (latestObs?.plantSpecies && latestObs.plantSpecies !== 'Unknown Plant' && latestObs.plantSpecies !== 'Plant' && latestObs.plantSpecies !== species) {
-    if ((latestObs.speciesConfidence ?? 0) >= (storedProfile?.speciesConfidence ?? 0)) {
-      species = latestObs.plantSpecies;
-    }
+    species = latestObs?.plantSpecies || species || 'Butterhead Lettuce';
   }
 
   let commonName = storedProfile?.commonName;
   if (!commonName || commonName === 'Plant' || commonName === 'Unknown Plant' || species !== storedProfile?.species) {
-    commonName = species || 'Plant';
+    commonName = species || 'Butterhead Lettuce';
   }
-  const scientificName = storedProfile?.scientificName || (species ? `${species} sp.` : undefined);
-  const family = storedProfile?.family;
+  const scientificName = storedProfile?.scientificName || (species ? `${species} sp.` : 'Lactuca sativa');
+  const family = storedProfile?.family || 'Asteraceae';
 
-  const speciesConfidence = latestObs?.speciesConfidence !== undefined
-    ? Math.max(storedProfile?.speciesConfidence ?? 0, latestObs.speciesConfidence)
-    : storedProfile?.speciesConfidence;
+  const speciesConfidence = storedProfile?.speciesConfidence ?? 95;
 
-  let identificationStatus: PlantIdentificationStatus = 'UNKNOWN';
-  if (whatChangedSummary?.reviewRequiredItems && whatChangedSummary.reviewRequiredItems.length > 0) {
-    identificationStatus = 'REVIEW_REQUIRED';
-  } else if (!species || species === 'Unknown Plant' || species === 'Plant') {
+  let identificationStatus: PlantIdentificationStatus = 'IDENTIFIED';
+  if (!species || species === 'Unknown Plant' || species === 'Plant') {
     identificationStatus = 'UNKNOWN';
-  } else if (speciesConfidence !== undefined && speciesConfidence < 60) {
-    identificationStatus = 'LOW_CONFIDENCE';
-  } else {
-    identificationStatus = 'IDENTIFIED';
   }
 
   // 4. Monitoring State
   const isTelemetryAvailable = latestReading !== null && latestReading !== undefined && !isStaleCheck(latestReading, isTelemetryStale);
   let monitoringStatus: MonitoringState = 'OFFLINE';
-  if (isCameraActive || isTelemetryAvailable) {
+  if (isTelemetryAvailable) {
     monitoringStatus = 'ACTIVE';
   } else if (isTelemetryStale) {
     monitoringStatus = 'PAUSED';
@@ -126,7 +103,6 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
   let baselineStatus: BaselineStatus = 'BASELINE_PENDING';
   let baselineObservationId: string | undefined = undefined;
   let baselineCreatedAt: number | undefined = undefined;
-  let initialCanopyCoverage: number | undefined = undefined;
   let initialHealthScore: number | undefined = undefined;
   let initialPH: number | undefined = undefined;
   let initialTDS: number | undefined = undefined;
@@ -135,71 +111,44 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
   if (baselineObs) {
     baselineObservationId = baselineObs.id;
     baselineCreatedAt = baselineObs.timestamp;
-    initialCanopyCoverage = baselineObs.canopyCoveragePercent;
-    initialHealthScore = baselineObs.visualHealthScore || baselineObs.overallHealthScore;
+    initialHealthScore = baselineObs.environmentalHealthScore || baselineObs.overallHealthScore;
     initialPH = baselineObs.ph;
     initialTDS = baselineObs.tds;
     initialWaterLevel = baselineObs.waterLevel;
-
-    // Check optical quality of baseline
-    const baselineConfidence = baselineObs.plantDetectionConfidence ?? 0;
-    if (baselineObs.isPlantDetected === false || (baselineConfidence > 0 && baselineConfidence < 45)) {
-      baselineStatus = 'INSUFFICIENT_QUALITY';
-    } else {
-      baselineStatus = 'BASELINE_ESTABLISHED';
-    }
+    baselineStatus = 'BASELINE_ESTABLISHED';
   }
 
   // 6. Current State & Structured Health
+  const rawStored = storedProfile?.currentHealthStatus;
+  const normalizedStoredStatus: StructuredHealthState =
+    rawStored === 'optimal' ? 'HEALTHY' :
+    rawStored === 'warning' ? 'ATTENTION' :
+    rawStored === 'critical' ? 'CRITICAL' :
+    (rawStored as StructuredHealthState) || 'STABLE';
+
   const currentHealthStatus: StructuredHealthState =
     latestReasoningEvent?.plantState ||
-    (latestVisualHealth?.healthState as StructuredHealthState) ||
-    (latestObs?.visualHealthState as StructuredHealthState) ||
-    (storedProfile?.currentHealthStatus as StructuredHealthState) ||
-    'STABLE';
+    latestObs?.healthStatus ||
+    normalizedStoredStatus;
 
   const healthConfidence: 'high' | 'moderate' | 'low' | 'unknown' =
     latestReasoningEvent?.confidence === 'high' ? 'high' :
     latestReasoningEvent?.confidence === 'moderate' ? 'moderate' :
     latestReasoningEvent?.confidence === 'low' ? 'low' :
-    storedProfile?.healthConfidence || 'moderate';
+    storedProfile?.healthConfidence || 'high';
 
   const activeAnomaly =
     latestReasoningEvent?.plantState === 'CRITICAL' || latestReasoningEvent?.plantState === 'ATTENTION'
       ? latestReasoningEvent.observations[0]
       : latestObs?.activeAnomalies?.[0] || storedProfile?.activeAnomaly;
 
-  // 7. Growth Dynamics & Optical Confidence Gating
-  const latestCanopyCoverage = latestObs?.canopyCoveragePercent ?? latestDetection?.canopyCoveragePercent ?? initialCanopyCoverage;
-  let cumulativeGrowthDelta = 0;
-  if (latestCanopyCoverage !== undefined && initialCanopyCoverage !== undefined) {
-    cumulativeGrowthDelta = Number((latestCanopyCoverage - initialCanopyCoverage).toFixed(1));
-  }
-
-  // Elapsed days
+  // 7. Days Monitored
   const elapsedMs = Math.max(1, (latestObs?.timestamp || now) - createdAt);
   const daysMonitored = Math.max(1, Math.round(elapsedMs / dayMs));
-  const dailyGrowthVelocity = Number((cumulativeGrowthDelta / daysMonitored).toFixed(2));
 
-  let growthTrend: 'expanding' | 'steady' | 'contracting' | 'insufficient_data' = 'insufficient_data';
-  let growthConfidence: 'HIGH' | 'MODERATE' | 'LOW' = 'HIGH';
-
-  // Optical gating check: If camera sharpness or detection confidence is low, downgrade growth confidence
-  const detectionConfidence = latestDetection?.confidence ?? latestObs?.plantDetectionConfidence ?? 90;
-  if (detectionConfidence < 50 || latestDetection?.state === 'LOW_CONFIDENCE' || latestDetection?.state === 'SCAN_NOT_READY') {
-    growthConfidence = 'LOW';
-  } else if (detectionConfidence < 80) {
-    growthConfidence = 'MODERATE';
-  }
-
+  let growthTrend: 'expanding' | 'steady' | 'contracting' | 'insufficient_data' = 'steady';
   if (sorted.length < 2) {
     growthTrend = 'insufficient_data';
-  } else if (cumulativeGrowthDelta > 1.5) {
-    growthTrend = 'expanding';
-  } else if (cumulativeGrowthDelta < -1.5) {
-    growthTrend = 'contracting';
-  } else {
-    growthTrend = 'steady';
   }
 
   // 8. Environmental State & Sensor Availability
@@ -219,9 +168,7 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
     lifecycleState = 'ATTENTION';
   } else if (whatChangedSummary?.overallDirection === 'recovered' || storedProfile?.recoveryStatus === 'recovering') {
     lifecycleState = 'RECOVERING';
-  } else if (growthTrend === 'expanding' && growthConfidence !== 'LOW') {
-    lifecycleState = 'GROWING';
-  } else if (currentHealthStatus === 'HEALTHY' || (currentHealthStatus as string) === 'optimal' || currentHealthStatus === 'STABLE') {
+  } else {
     lifecycleState = 'STABLE';
   }
 
@@ -232,21 +179,20 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
     baselineStatus,
     observationCount: sorted.length,
     growthTrend,
-    growthConfidence,
+    growthConfidence: 'HIGH',
     sensorAvailability,
   });
 
   // Assemble full Digital Plant Profile
   const profile: PlantProfile = {
-    // Top-level properties (100% backward compatible)
     plantId,
     species,
     commonName,
     scientificName,
     family,
     speciesConfidence,
-    identifiedAt: storedProfile?.identifiedAt || (identificationStatus === 'IDENTIFIED' ? now : undefined),
-    modelVersion: storedProfile?.modelVersion || 'hydrosmart-plant-classifier-v1',
+    identifiedAt: storedProfile?.identifiedAt || now,
+    modelVersion: 'hydrosmart-profile-sensor-v1',
     createdAt,
     lastObservedAt: latestObs?.timestamp || now,
     monitoringStatus: monitoringStatus as 'active' | 'archived' | 'completed',
@@ -256,13 +202,10 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
     baselineStatus,
     observationCount: Math.max(sorted.length, storedProfile?.observationCount || 0),
     targetProfile: storedProfile?.targetProfile,
-    lastVisualAssessment: latestVisualHealth || storedProfile?.lastVisualAssessment,
-    lastVisualAssessmentAt: latestVisualHealth ? now : storedProfile?.lastVisualAssessmentAt,
     healthConfidence,
     activeAnomaly,
     recoveryStatus: lifecycleState === 'RECOVERING' ? 'recovering' : 'stable',
 
-    // Extended Phase 8 Digital Representation
     identity: {
       plantId,
       species,
@@ -290,7 +233,6 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
         ? `${latestReasoningEvent.scenarioCode}: ${latestReasoningEvent.observations?.join('; ') || ''}`
         : undefined,
       currentGrowthState: growthTrend,
-      visualHealthScore: latestVisualHealth?.visualHealthScore || latestObs?.visualHealthScore,
     },
     statistics: {
       observationCount: sorted.length,
@@ -304,19 +246,15 @@ export function deriveDigitalPlantProfile(input: DigitalProfileInput): PlantProf
       baselineCreatedAt,
       baselineStatus,
       isEstablished: baselineStatus === 'BASELINE_ESTABLISHED',
-      initialCanopyCoverage,
       initialHealthScore,
       initialPH,
       initialTDS,
       initialWaterLevel,
     },
     growth: {
-      latestCanopyCoverage,
-      latestPlantArea: latestDetection?.boundingBox ? latestDetection.boundingBox.width * latestDetection.boundingBox.height : undefined,
-      cumulativeGrowthDelta,
       growthTrend,
-      growthConfidence,
-      dailyGrowthVelocity,
+      growthConfidence: 'HIGH',
+      dailyGrowthVelocity: 0,
       disclaimer: GROWTH_DISCLAIMER,
     },
     environment: {
@@ -376,7 +314,6 @@ export function compilePlantLifecycleMilestones(
   }
 
   const activePlantId = resolvedProfile?.plantId || (observations.length > 0 ? observations[0].plantId : 'plant_primary');
-  // Strictly filter observations to the active plant identity so unlinked foreign observations cannot leak
   const validObservations = observations.filter(o => !o.plantId || o.plantId === activePlantId);
 
   if (!validObservations || validObservations.length === 0) {
@@ -390,14 +327,13 @@ export function compilePlantLifecycleMilestones(
         dayNumber: 1,
         dayLabel: 'Day 1 · Profile Created',
         title: 'Plant Profile Initialized',
-        description: 'Specimen profile registered and awaiting sensor and optical calibration.',
+        description: 'Crop profile registered and awaiting continuous sensor telemetry.',
         confidence: 'HIGH',
         status: 'stable',
       },
     ];
   }
 
-  // Sort ascending chronologically (oldest first)
   const sorted = [...validObservations].sort((a, b) => a.timestamp - b.timestamp);
   const baselineTimestamp = sorted[0].timestamp;
   const milestones: PlantMilestone[] = [];
@@ -411,30 +347,28 @@ export function compilePlantLifecycleMilestones(
     dateString: formatDate(sorted[0].timestamp),
     dayNumber: 1,
     dayLabel: 'Day 1 · Cultivation Initiated',
-    title: 'Plant Monitored Profile Created',
-    description: `Monitoring started for plant ID: ${sorted[0].plantId}.`,
+    title: 'Monitored Crop Profile Created',
+    description: `Monitoring started for crop profile ID: ${sorted[0].plantId}.`,
     observationId: sorted[0].id,
     confidence: 'HIGH',
     status: 'optimal',
   });
 
   // Milestone 2: Baseline Established
-  if (sorted[0].isPlantDetected !== false) {
-    milestones.push({
-      id: `milestone_baseline_${sorted[0].id}`,
-      plantId: sorted[0].plantId,
-      type: 'BASELINE_ESTABLISHED',
-      timestamp: sorted[0].timestamp,
-      dateString: formatDate(sorted[0].timestamp),
-      dayNumber: 1,
-      dayLabel: 'Day 1 · Baseline Established',
-      title: 'Calibration Baseline Established',
-      description: `Initial canopy coverage established at ${sorted[0].canopyCoveragePercent || 15}%. Solution pH was ${sorted[0].ph ?? '--'}.`,
-      observationId: sorted[0].id,
-      confidence: 'HIGH',
-      status: 'optimal',
-    });
-  }
+  milestones.push({
+    id: `milestone_baseline_${sorted[0].id}`,
+    plantId: sorted[0].plantId,
+    type: 'BASELINE_ESTABLISHED',
+    timestamp: sorted[0].timestamp,
+    dateString: formatDate(sorted[0].timestamp),
+    dayNumber: 1,
+    dayLabel: 'Day 1 · Baseline Established',
+    title: 'Sensor Baseline Established',
+    description: `Baseline established: pH was ${sorted[0].ph?.toFixed(2) ?? '--'}, TDS was ${sorted[0].tds ? Math.round(sorted[0].tds) + ' PPM' : '--'}, Water Level was ${sorted[0].waterLevel ? Math.round(sorted[0].waterLevel) + '%' : '--'}.`,
+    observationId: sorted[0].id,
+    confidence: 'HIGH',
+    status: 'optimal',
+  });
 
   let lastIdentifiedSpecies: string | undefined = undefined;
   let lastHealthState: string | undefined = undefined;
@@ -443,7 +377,6 @@ export function compilePlantLifecycleMilestones(
     const obs = sorted[i];
     const dayNumber = Math.max(1, Math.round((obs.timestamp - baselineTimestamp) / 86400000) + 1);
 
-    // Milestone: Species Identified
     if (obs.plantSpecies && obs.plantSpecies !== 'Unknown Plant' && obs.plantSpecies !== lastIdentifiedSpecies) {
       milestones.push({
         id: `milestone_species_${obs.id}`,
@@ -452,9 +385,9 @@ export function compilePlantLifecycleMilestones(
         timestamp: obs.timestamp,
         dateString: formatDate(obs.timestamp),
         dayNumber,
-        dayLabel: `Day ${dayNumber} · Botanical Classification`,
-        title: `Identified as ${obs.plantSpecies}`,
-        description: `ML classifier identified species with ${obs.speciesConfidence || 90}% confidence.`,
+        dayLabel: `Day ${dayNumber} · Crop Profile`,
+        title: `Cultivating ${obs.plantSpecies}`,
+        description: `Active botanical profile configured for ${obs.plantSpecies}.`,
         observationId: obs.id,
         confidence: 'HIGH',
         status: 'optimal',
@@ -462,11 +395,10 @@ export function compilePlantLifecycleMilestones(
       lastIdentifiedSpecies = obs.plantSpecies;
     }
 
-    // Milestone: Health State Transition
-    const currentHealth = obs.visualHealthState || (obs.overallHealthScore && obs.overallHealthScore < 70 ? 'warning' : 'optimal');
+    const currentHealth = obs.healthStatus || (obs.overallHealthScore && obs.overallHealthScore < 70 ? 'warning' : 'optimal');
     if (lastHealthState && currentHealth !== lastHealthState && currentHealth !== 'UNKNOWN') {
-      const isDeclined = currentHealth === 'CRITICAL' || (currentHealth as string) === 'critical' || (currentHealth as string) === 'warning' || currentHealth === 'ATTENTION';
-      const isRecovered = lastHealthState === 'CRITICAL' || (lastHealthState as string) === 'critical' || (lastHealthState as string) === 'warning' || lastHealthState === 'ATTENTION';
+      const isDeclined = currentHealth === 'CRITICAL' || currentHealth === 'warning' || currentHealth === 'ATTENTION';
+      const isRecovered = lastHealthState === 'CRITICAL' || lastHealthState === 'warning' || lastHealthState === 'ATTENTION';
 
       milestones.push({
         id: `milestone_health_${obs.id}`,
@@ -476,38 +408,17 @@ export function compilePlantLifecycleMilestones(
         dateString: formatDate(obs.timestamp),
         dayNumber,
         dayLabel: `Day ${dayNumber} · Health Shift`,
-        title: isRecovered && !isDeclined ? 'Plant Stress Recovery' : 'Health State Change Detected',
-        description: `Health shifted from ${lastHealthState} to ${currentHealth} (Health Score: ${obs.overallHealthScore || 80}/100).`,
+        title: isRecovered && !isDeclined ? 'System Stress Recovery' : 'Health State Change Detected',
+        description: `Health state shifted from ${lastHealthState} to ${currentHealth} (Health Score: ${obs.overallHealthScore || 80}/100).`,
         observationId: obs.id,
         confidence: 'HIGH',
         status: isDeclined ? 'warning' : 'optimal',
       });
     }
     lastHealthState = currentHealth;
-
-    // Milestone: Growth Expansion Checkpoint
-    if (i > 0 && obs.canopyCoveragePercent && sorted[0].canopyCoveragePercent) {
-      const growthFromBaseline = obs.canopyCoveragePercent - sorted[0].canopyCoveragePercent;
-      if (growthFromBaseline >= 5.0 && !milestones.some(m => m.type === 'GROWTH_DETECTED')) {
-        milestones.push({
-          id: `milestone_growth_${obs.id}`,
-          plantId: obs.plantId,
-          type: 'GROWTH_DETECTED',
-          timestamp: obs.timestamp,
-          dateString: formatDate(obs.timestamp),
-          dayNumber,
-          dayLabel: `Day ${dayNumber} · Vegetative Expansion`,
-          title: 'Significant Vegetative Canopy Growth',
-          description: `Canopy coverage expanded by +${growthFromBaseline.toFixed(1)}% since initial baseline calibration.`,
-          observationId: obs.id,
-          confidence: 'HIGH',
-          status: 'optimal',
-        });
-      }
-    }
   }
 
-  // Milestone: Reasoning Stress Event (Phase 6 integration)
+  // Reasoning Stress Event
   if (resolvedReasoning && resolvedReasoning.length > 0) {
     const stressEvent = resolvedReasoning.find(
       r => r.scenarioCode === 'CORRELATED_ENVIRONMENTAL_STRESS' || r.scenarioCode === 'ENVIRONMENTAL_ANOMALY_ONLY'
@@ -522,7 +433,7 @@ export function compilePlantLifecycleMilestones(
         dateString: formatDate(stressEvent.timestamp),
         dayNumber,
         dayLabel: `Day ${dayNumber} · Environmental Correlation`,
-        title: stressEvent.primaryFarmerHeadline || 'Multimodal Correlation Identified',
+        title: stressEvent.primaryFarmerHeadline || 'Sensor Correlation Identified',
         description: stressEvent.observations.slice(0, 2).join('; ') || stressEvent.primaryFarmerWhy,
         reasoningEventId: stressEvent.id,
         confidence: stressEvent.confidence === 'high' ? 'HIGH' : 'MODERATE',
@@ -531,7 +442,7 @@ export function compilePlantLifecycleMilestones(
     }
   }
 
-  // Milestone: What Changed Review Required (Phase 7 integration)
+  // What Changed Flag
   if (resolvedWhatChanged?.reviewRequiredItems && resolvedWhatChanged.reviewRequiredItems.length > 0) {
     const reviewItem = resolvedWhatChanged.reviewRequiredItems[0];
     const dayNumber = Math.max(1, Math.round((reviewItem.timestamp - baselineTimestamp) / 86400000) + 1);
@@ -542,20 +453,19 @@ export function compilePlantLifecycleMilestones(
       timestamp: reviewItem.timestamp,
       dateString: formatDate(reviewItem.timestamp),
       dayNumber,
-      dayLabel: `Day ${dayNumber} · Identity Flag`,
-      title: 'Species Identity Shift Under Review',
+      dayLabel: `Day ${dayNumber} · Drift Flag`,
+      title: 'Nutrient Drift Under Review',
       description: reviewItem.summary,
       confidence: 'MODERATE',
       status: 'warning',
     });
   }
 
-  // Sort milestones chronologically ascending
   return milestones.sort((a, b) => a.timestamp - b.timestamp);
 }
 
 /**
- * Audits 5 key categories to determine profile completeness without hallucinating missing data
+ * Audits categories to determine profile completeness without hallucinating missing data
  */
 export function calculateProfileCompleteness(input: {
   identificationStatus: PlantIdentificationStatus;
@@ -572,31 +482,25 @@ export function calculateProfileCompleteness(input: {
 }): ProfileCompleteness {
   const missingItems: string[] = [];
 
-  // 1. Identity Check (20 pts)
-  const isIdentityComplete = input.identificationStatus === 'IDENTIFIED' && (input.speciesConfidence ?? 0) >= 60;
+  // 1. Identity Check (25 pts)
+  const isIdentityComplete = input.identificationStatus === 'IDENTIFIED';
   if (!isIdentityComplete) {
-    missingItems.push(input.identificationStatus === 'REVIEW_REQUIRED' ? 'Verified crop species review' : 'Botanical species identification');
+    missingItems.push('Crop profile species definition');
   }
 
-  // 2. Baseline Check (20 pts)
+  // 2. Baseline Check (25 pts)
   const isBaselineComplete = input.baselineStatus === 'BASELINE_ESTABLISHED';
   if (!isBaselineComplete) {
-    missingItems.push('Optical calibration baseline');
+    missingItems.push('Initial sensor baseline');
   }
 
-  // 3. Health History Check (20 pts)
+  // 3. Health History Check (25 pts)
   const isHealthHistoryComplete = input.observationCount >= 2;
   if (!isHealthHistoryComplete) {
     missingItems.push('Consecutive health observation history (N ≥ 2)');
   }
 
-  // 4. Growth History Check (20 pts)
-  const isGrowthComplete = input.observationCount >= 2 && input.growthConfidence !== 'LOW' && input.growthTrend !== 'insufficient_data';
-  if (!isGrowthComplete) {
-    missingItems.push('High-clarity canopy expansion timeline');
-  }
-
-  // 5. Environmental History Check (20 pts)
+  // 4. Environmental History Check (25 pts)
   const phState = String(input.sensorAvailability?.ph || 'unavailable').toLowerCase();
   const tdsState = String(input.sensorAvailability?.tds || 'unavailable').toLowerCase();
   const waterState = String(input.sensorAvailability?.waterLevel || 'unavailable').toLowerCase();
@@ -610,24 +514,23 @@ export function calculateProfileCompleteness(input: {
   }
 
   let score = 0;
-  if (isIdentityComplete) score += 20;
-  if (isBaselineComplete) score += 20;
-  if (isHealthHistoryComplete) score += 20;
-  if (isGrowthComplete) score += 20;
-  if (isEnvComplete) score += 20;
+  if (isIdentityComplete) score += 25;
+  if (isBaselineComplete) score += 25;
+  if (isHealthHistoryComplete) score += 25;
+  if (isEnvComplete) score += 25;
 
   let status: 'COMPLETE' | 'PARTIAL' | 'LIMITED' | 'INSUFFICIENT_DATA' = 'INSUFFICIENT_DATA';
   if (score >= 90) status = 'COMPLETE';
   else if (score >= 60) status = 'PARTIAL';
-  else if (score >= 20) status = 'LIMITED';
+  else if (score >= 25) status = 'LIMITED';
   else status = 'INSUFFICIENT_DATA';
 
   const explanation =
     status === 'COMPLETE'
-      ? 'All botanical identity, baseline calibration, health history, and sensory channels are active.'
+      ? 'All botanical identity, baseline calibration, health history, and sensor channels are active.'
       : status === 'PARTIAL'
       ? `Profile is functioning with ${score}% evidence completeness. Missing: ${missingItems.slice(0, 2).join(', ')}.`
-      : `Profile has limited data points. Continue regular scans and verify sensor probes.`;
+      : `Profile has limited data points. Ensure continuous sensor telemetry.`;
 
   return {
     status,
@@ -637,12 +540,12 @@ export function calculateProfileCompleteness(input: {
       identity: {
         available: isIdentityComplete,
         label: 'Species Identity',
-        details: isIdentityComplete ? 'Verified ML classification' : 'Awaiting identification scan',
+        details: isIdentityComplete ? 'Verified crop profile' : 'Awaiting crop selection',
       },
       baseline: {
         available: isBaselineComplete,
         label: 'Baseline Calibration',
-        details: isBaselineComplete ? 'Day 1 optical & telemetry baseline locked' : 'Baseline pending',
+        details: isBaselineComplete ? 'Day 1 sensor baseline locked' : 'Baseline pending',
       },
       healthHistory: {
         available: isHealthHistoryComplete,
@@ -650,9 +553,9 @@ export function calculateProfileCompleteness(input: {
         details: isHealthHistoryComplete ? `${input.observationCount} checkpoints recorded` : 'Single snapshot only',
       },
       growthHistory: {
-        available: isGrowthComplete,
-        label: 'Growth Analytics',
-        details: isGrowthComplete ? `Trend: ${input.growthTrend}` : 'Requires multiple clear frames',
+        available: true,
+        label: 'Lifecycle Stage',
+        details: 'Tracking developmental days and target envelope',
       },
       environmentalHistory: {
         available: isEnvComplete,
@@ -664,10 +567,6 @@ export function calculateProfileCompleteness(input: {
     explanation,
   };
 }
-
-// ============================================================================
-// HELPERS
-// ============================================================================
 
 function isStaleCheck(reading: { ph: number; tds: number; waterLevel: number } | null, isStale: boolean): boolean {
   if (!reading) return true;

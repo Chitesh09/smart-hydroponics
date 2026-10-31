@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/Sidebar';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { ESP32SerialProvider, useESP32Serial } from '@/lib/esp32/ESP32SerialContext';
-import { CameraProvider } from '@/lib/camera/CameraContext';
 import { PlantIntelligenceProvider, usePlantIntelligence } from '@/lib/intelligence/PlantIntelligenceContext';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import styles from './layout.module.css';
@@ -17,11 +16,9 @@ export default function DashboardLayout({
 }) {
   return (
     <ESP32SerialProvider>
-      <CameraProvider>
-        <PlantIntelligenceProvider>
-          <DashboardLayoutContent>{children}</DashboardLayoutContent>
-        </PlantIntelligenceProvider>
-      </CameraProvider>
+      <PlantIntelligenceProvider>
+        <DashboardLayoutContent>{children}</DashboardLayoutContent>
+      </PlantIntelligenceProvider>
     </ESP32SerialProvider>
   );
 }

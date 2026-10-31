@@ -31,8 +31,6 @@ import {
   PlantReasoningEvent,
   WhatChangedSummary,
   CorrelationAnalysisSummary,
-  PlantDetectionResult,
-  VisualHealthAnalysisResult,
 } from './types';
 import { ALERT_CONFIG, AlertThresholdConfig } from './alertConfig';
 import { DEFAULT_CROP_PROFILE } from './healthScore';
@@ -41,8 +39,6 @@ export interface EvaluateAlertsInputs {
   plantId: string;
   observations: PlantObservation[];
   latestObservation?: PlantObservation | null;
-  latestDetection?: PlantDetectionResult | null;
-  latestVisualHealth?: VisualHealthAnalysisResult | null;
   latestReading?: {
     ph?: number;
     tds?: number;
@@ -59,7 +55,6 @@ export interface EvaluateAlertsInputs {
   }>;
   isTelemetryStale?: boolean;
   telemetryMode?: 'real' | 'simulation';
-  isCameraActive?: boolean;
   plantProfile?: PlantProfile | null;
   cropProfile?: CropTargetProfile;
   latestReasoningEvent?: PlantReasoningEvent | null;
@@ -88,12 +83,9 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
   const {
     plantId,
     observations = [],
-    latestDetection = null,
-    latestVisualHealth = null,
     latestReading = null,
     sensorHistory = [],
     isTelemetryStale = false,
-    isCameraActive = false,
     plantProfile = null,
     cropProfile = DEFAULT_CROP_PROFILE,
     latestReasoningEvent = null,
@@ -157,51 +149,7 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
     resolvedAlertIds.add(alertIdStale);
   }
 
-  // Rule 1B: Camera Active but No Plant Detected
-  const alertIdNoPlant = buildAlertId(plantId, 'DATA_QUALITY', 'data_quality', 'camera_plant_presence');
-  const isPlantDetected = latestDetection ? latestDetection.isPlantDetected : undefined;
-
-  if (isCameraActive && isPlantDetected === false) {
-    // Check if absent over last 2 consecutive observations to avoid frame flicker
-    const recentAbsences = plantObservations
-      .slice(-config.visual.minConsecutiveStressFrames)
-      .filter(o => o.cameraActive && o.isPlantDetected === false).length;
-
-    if (recentAbsences >= config.visual.minConsecutiveStressFrames) {
-      candidateAlerts.push({
-        id: alertIdNoPlant,
-        plantId,
-        createdAt: now,
-        updatedAt: now,
-        status: 'ACTIVE',
-        severity: 'INFO',
-        category: 'DATA_QUALITY',
-        triggerType: 'data_quality',
-        metric: 'plant_presence',
-        confidence: 'HIGH',
-        confidenceReason: `No plant detected in canopy field-of-view across ${recentAbsences} consecutive scans.`,
-        title: 'No Plant Detected in Camera View',
-        farmerMessage: 'The camera does not clearly see a plant right now.',
-        farmerWhy: 'The visual scanner could not detect green foliage in the frame.',
-        farmerAction: 'Ensure the camera is pointed directly at the plant canopy without obstruction.',
-        technicalMessage: 'Optical detector rejected candidate frames: plantPresenceState is NO_PLANT or below confidence threshold.',
-        limitation: 'Visual health cannot be analyzed without clear foliage in the frame.',
-        evidenceIds: [],
-        changeEventIds: [],
-        environmentAssociationIds: [],
-        occurrenceCount: 1,
-        firstDetectedAt: now,
-        lastDetectedAt: now,
-        persistenceWindowMs: 0,
-        recommendedAction: 'Adjust camera alignment and ensure adequate lighting.',
-        source: 'visual',
-      });
-    }
-  } else if (storedAlertMap.has(alertIdNoPlant)) {
-    resolvedAlertIds.add(alertIdNoPlant);
-  }
-
-  // Rule 1C: Sensor Quality & Boundary Checks (Phase 11)
+  // Rule 1B: Sensor Quality & Boundary Checks
   const sensorQuality = (latestReading as { quality?: Record<string, string> } | null)?.quality;
   const isPhQualityInvalid = sensorQuality?.ph === 'INVALID' || sensorQuality?.ph === 'OUT_OF_RANGE';
   const isTdsQualityInvalid = sensorQuality?.tds === 'INVALID' || sensorQuality?.tds === 'OUT_OF_RANGE';
@@ -522,222 +470,7 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
   }
 
   // =========================================================================
-  // 3. VISUAL HEALTH & ANOMALY RULES
-  // Gated: Optical plant detection must be true, confidence >= 50%
-  // Single noisy frame never triggers an alert (requires temporal confirmation).
-  // =========================================================================
-
-  if (latestDetection && latestDetection.isPlantDetected && latestVisualHealth) {
-    const detConf = latestDetection.confidence ?? (latestDetection as { plantDetectionConfidence?: number }).plantDetectionConfidence ?? 80;
-
-    if (detConf >= config.visual.minDetectionConfidence) {
-      const {
-        healthState,
-        visualHealthScore = 75,
-        chlorosisYellowPercent = 0,
-        necroticBrownPercent = 0,
-        baselineDeltas = null,
-      } = latestVisualHealth;
-
-      // --- 3A. VISUAL HEALTH DETERIORATION ---
-      const alertIdHealth = buildAlertId(plantId, 'PLANT_HEALTH', 'visual_health_transition', 'health_state');
-
-      if (healthState === 'ATTENTION' || healthState === 'CRITICAL') {
-        // Temporal verification: check recent observations
-        const recentStressObs = plantObservations
-          .slice(-config.visual.minConsecutiveStressFrames)
-          .filter(o => o.visualHealthState === 'ATTENTION' || o.visualHealthState === 'CRITICAL' || (o.visualHealthScore !== undefined && o.visualHealthScore < 70));
-
-        const isPersistent = recentStressObs.length >= Math.min(plantObservations.length, config.visual.minConsecutiveStressFrames);
-
-        if (isPersistent) {
-          const isCritical = healthState === 'CRITICAL' || visualHealthScore < 45;
-          const severity: PlantAlertSeverity = isCritical ? 'URGENT' : 'ATTENTION';
-          const confidence: PlantAlertConfidence = detConf > 75 ? 'HIGH' : 'MODERATE';
-
-          candidateAlerts.push({
-            id: alertIdHealth,
-            plantId,
-            createdAt: now,
-            updatedAt: now,
-            status: 'ACTIVE',
-            severity,
-            category: 'PLANT_HEALTH',
-            triggerType: 'visual_health_transition',
-            metric: 'visualHealthScore',
-            currentValue: Math.round(visualHealthScore),
-            baselineValue: plantProfile?.baseline?.initialHealthScore,
-            threshold: isCritical ? 45 : 70,
-            direction: 'falling',
-            confidence,
-            confidenceReason: `Foliar analysis confirmed ${healthState} status across ${recentStressObs.length} observations (detection confidence: ${detConf}%).`,
-            title: isCritical ? 'Plant Foliage Under Significant Stress' : 'Plant Foliage Requires Attention',
-            farmerMessage: isCritical
-              ? `The plant foliage is showing noticeable signs of stress (health score ${Math.round(visualHealthScore)}).`
-              : `The plant foliage condition has changed and requires a visual check (health score ${Math.round(visualHealthScore)}).`,
-            farmerWhy: 'Visual analysis detected atypical leaf coloration or reduced vigor compared with healthy baseline.',
-            farmerAction: 'Inspect the leaves closely for discoloration, spots, or drooping, and check growing conditions.',
-            technicalMessage: `Optical health state transitioned to ${healthState} (score: ${Math.round(visualHealthScore)}, yellowing: ${chlorosisYellowPercent}%, browning: ${necroticBrownPercent}%).`,
-            limitation: 'Computer vision assesses surface leaf optical properties; cannot independently confirm pathogen presence.',
-            evidenceIds: [],
-            changeEventIds: [],
-            environmentAssociationIds: [],
-            occurrenceCount: 1,
-            firstDetectedAt: now,
-            lastDetectedAt: now,
-            persistenceWindowMs: 0,
-            recommendedAction: 'Perform direct physical canopy inspection and monitor recovery over the next 24 hours.',
-            source: 'visual',
-          });
-        }
-      } else if (storedAlertMap.has(alertIdHealth) && (healthState === 'HEALTHY' || healthState === 'STABLE')) {
-        resolvedAlertIds.add(alertIdHealth);
-      }
-
-      // --- 3B. CHLOROSIS (LEAF YELLOWING) ANOMALY ---
-      const alertIdChlorosis = buildAlertId(plantId, 'VISUAL_ANOMALY', 'visual_anomaly', 'chlorosis');
-
-      if (chlorosisYellowPercent >= config.visual.chlorosisAttentionPercent) {
-        const isUrgent = chlorosisYellowPercent >= config.visual.chlorosisUrgentPercent;
-        const severity: PlantAlertSeverity = isUrgent ? 'URGENT' : 'ATTENTION';
-
-        // Check recent observations to ensure not a single-frame lighting artifact
-        const confirmedYellowing = plantObservations
-          .slice(-config.visual.minConsecutiveStressFrames)
-          .filter(o => (o.multimodalAssessment?.visualState as string) === 'mild_stress' ||
-                       (o.visualScoreBreakdown && o.visualScoreBreakdown.colorConditionScore < 80) ||
-                       (o.visualHealthState === 'ATTENTION' || o.visualHealthState === 'CRITICAL')).length;
-
-        const isConfirmed = confirmedYellowing >= 1 || plantObservations.length < 2;
-
-        if (isConfirmed) {
-          candidateAlerts.push({
-            id: alertIdChlorosis,
-            plantId,
-            createdAt: now,
-            updatedAt: now,
-            status: 'ACTIVE',
-            severity,
-            category: 'VISUAL_ANOMALY',
-            triggerType: 'visual_anomaly',
-            metric: 'chlorosis',
-            currentValue: `${chlorosisYellowPercent.toFixed(1)}%`,
-            threshold: `${config.visual.chlorosisAttentionPercent}%`,
-            direction: 'rising',
-            confidence: detConf > 75 ? 'HIGH' : 'MODERATE',
-            confidenceReason: `Foliar yellowing measured at ${chlorosisYellowPercent.toFixed(1)}% of canopy surface.`,
-            title: isUrgent ? 'Extensive Foliage Yellowing Detected' : 'Noticeable Leaf Yellowing Detected',
-            farmerMessage: `The plant is showing more yellowing across its leaves (${chlorosisYellowPercent.toFixed(1)}% of canopy).`,
-            farmerWhy: 'Chlorophyll levels appear reduced compared with a vibrant green canopy.',
-            farmerAction: 'Inspect the leaves and check whether water and nutrient levels have changed recently.',
-            technicalMessage: `Canopy chlorosis index reached ${chlorosisYellowPercent.toFixed(1)}% (attention threshold: ${config.visual.chlorosisAttentionPercent}%).`,
-            limitation: 'Yellowing is a non-specific visual symptom that can coincide with nutrient, light, or water variations.',
-            evidenceIds: [],
-            changeEventIds: [],
-            environmentAssociationIds: [],
-            occurrenceCount: 1,
-            firstDetectedAt: now,
-            lastDetectedAt: now,
-            persistenceWindowMs: 0,
-            recommendedAction: 'Compare current nutrient readings against historical baseline and check root zone.',
-            source: 'visual',
-          });
-        }
-      } else if (storedAlertMap.has(alertIdChlorosis) && chlorosisYellowPercent < config.visual.chlorosisAttentionPercent - 2.0) {
-        resolvedAlertIds.add(alertIdChlorosis);
-      }
-
-      // --- 3C. NECROSIS (TISSUE BROWNING) ANOMALY ---
-      const alertIdNecrosis = buildAlertId(plantId, 'VISUAL_ANOMALY', 'visual_anomaly', 'necrosis');
-
-      if (necroticBrownPercent >= config.visual.necrosisAttentionPercent) {
-        const isUrgent = necroticBrownPercent >= config.visual.necrosisUrgentPercent;
-        const severity: PlantAlertSeverity = isUrgent ? 'URGENT' : 'ATTENTION';
-
-        candidateAlerts.push({
-          id: alertIdNecrosis,
-          plantId,
-          createdAt: now,
-          updatedAt: now,
-          status: 'ACTIVE',
-          severity,
-          category: 'VISUAL_ANOMALY',
-          triggerType: 'visual_anomaly',
-          metric: 'necrosis',
-          currentValue: `${necroticBrownPercent.toFixed(1)}%`,
-          threshold: `${config.visual.necrosisAttentionPercent}%`,
-          direction: 'rising',
-          confidence: detConf > 75 ? 'HIGH' : 'MODERATE',
-          confidenceReason: `Foliar necrotic browning measured at ${necroticBrownPercent.toFixed(1)}% of canopy.`,
-          title: isUrgent ? 'Severe Leaf Tip Browning (Necrosis)' : 'Leaf Tip Browning Detected',
-          farmerMessage: `The plant leaves are showing brown edges or spots (${necroticBrownPercent.toFixed(1)}% of canopy).`,
-          farmerWhy: 'Tissue browning often coincides with dry air, high salt concentrations, or localized leaf drying.',
-          farmerAction: 'Check for nutrient burn on leaf tips and inspect humidity and water circulation.',
-          technicalMessage: `Canopy necrotic index reached ${necroticBrownPercent.toFixed(1)}% (attention threshold: ${config.visual.necrosisAttentionPercent}%).`,
-          limitation: 'Optical inspection detects brown tissue pigmentation; causal agent requires physical examination.',
-          evidenceIds: [],
-          changeEventIds: [],
-          environmentAssociationIds: [],
-          occurrenceCount: 1,
-          firstDetectedAt: now,
-          lastDetectedAt: now,
-          persistenceWindowMs: 0,
-          recommendedAction: 'Check reservoir TDS to ensure salts are not elevated and inspect leaf margins.',
-          source: 'visual',
-        });
-      } else if (storedAlertMap.has(alertIdNecrosis) && necroticBrownPercent < config.visual.necrosisAttentionPercent - 1.0) {
-        resolvedAlertIds.add(alertIdNecrosis);
-      }
-
-      // --- 3D. CANOPY CONTRACTION (BASELINE DROP) ---
-      if (baselineDeltas && baselineDeltas.relativeCanopyChangePercent) {
-        const relDrop = baselineDeltas.relativeCanopyChangePercent;
-        const alertIdCanopy = buildAlertId(plantId, 'GROWTH', 'growth_decline', 'canopy_area');
-
-        if (relDrop <= config.visual.canopyContractionAttention) {
-          const isUrgent = relDrop <= config.visual.canopyContractionUrgent;
-          const severity: PlantAlertSeverity = isUrgent ? 'URGENT' : 'ATTENTION';
-
-          candidateAlerts.push({
-            id: alertIdCanopy,
-            plantId,
-            createdAt: now,
-            updatedAt: now,
-            status: 'ACTIVE',
-            severity,
-            category: 'GROWTH',
-            triggerType: 'growth_decline',
-            metric: 'canopyCoverage',
-            currentValue: `${relDrop.toFixed(1)}%`,
-            threshold: `${config.visual.canopyContractionAttention}%`,
-            direction: 'falling',
-            confidence: 'MODERATE',
-            confidenceReason: `Canopy visible area decreased by ${Math.abs(relDrop).toFixed(1)}% compared with initial baseline.`,
-            title: isUrgent ? 'Significant Canopy Area Reduction' : 'Noticeable Canopy Reduction',
-            farmerMessage: `The plant canopy appears smaller than before (${Math.abs(relDrop).toFixed(0)}% reduction).`,
-            farmerWhy: 'This can happen if leaves are drooping, curling, or have been pruned.',
-            farmerAction: 'Check if the plant is wilting or if leaves have dropped, and check root moisture.',
-            technicalMessage: `Optical canopy area contracted by ${relDrop.toFixed(1)}% relative to established visual baseline.`,
-            limitation: 'Camera angle shift, leaf repositioning, or lighting changes can alter apparent 2D canopy area.',
-            evidenceIds: [],
-            changeEventIds: [],
-            environmentAssociationIds: [],
-            occurrenceCount: 1,
-            firstDetectedAt: now,
-            lastDetectedAt: now,
-            persistenceWindowMs: 0,
-            recommendedAction: 'Check for stem wilting, root aeration, and ensure camera position has not shifted.',
-            source: 'visual',
-          });
-        } else if (storedAlertMap.has(alertIdCanopy) && relDrop > config.visual.canopyContractionAttention + 5.0) {
-          resolvedAlertIds.add(alertIdCanopy);
-        }
-      }
-    }
-  }
-
-  // =========================================================================
-  // 4. MULTIMODAL & CORRELATION RULES (Phase 6 Reasoning + Phase 9 Correlation)
+  // 3. MULTIMODAL & CORRELATION RULES (Phase 6 Reasoning + Phase 9 Correlation)
   // Gated: Strictly non-causal language; correlation used as supporting evidence.
   // =========================================================================
 
@@ -751,9 +484,9 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
       assoc.associationType === 'COINCIDENT_CHANGE';
 
     const hasMeaningfulConfidence = assoc.confidence === 'HIGH' || assoc.confidence === 'MODERATE';
-    const hasVisualDecline = assoc.plantDirection === 'declined';
+    const hasDecline = assoc.plantDirection === 'declined';
 
-    if (isTemporalOrLagged && hasMeaningfulConfidence && hasVisualDecline) {
+    if (isTemporalOrLagged && hasMeaningfulConfidence && hasDecline) {
       candidateAlerts.push({
         id: alertIdMultimodal,
         plantId,
@@ -768,13 +501,13 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
         baselineValue: assoc.environmentBaseline,
         direction: assoc.environmentDirection === 'unavailable' ? 'unknown' : assoc.environmentDirection,
         confidence: assoc.confidence === 'HIGH' ? 'HIGH' : 'MODERATE',
-        confidenceReason: `Phase 9 correlation detected a ${assoc.associationStrength} temporal association between ${assoc.environmentLabel} and ${assoc.plantLabel}.`,
-        title: `${assoc.environmentLabel} Coincided with Visual Plant Shift`,
-        farmerMessage: `Your plant showed increased stress during a period when ${assoc.environmentLabel.toLowerCase()} was outside its usual range.`,
-        farmerWhy: `The visual changes occurred alongside changes in the ${assoc.environmentLabel.toLowerCase()} readings.`,
-        farmerAction: 'Check the reservoir conditions and continue monitoring the plant.',
-        technicalMessage: `Empirical association: ${assoc.environmentLabel} shift (${assoc.environmentDirection}) coincided with ${assoc.plantLabel} decline. Method: ${assoc.correlationMethod}, N=${assoc.sampleSize}.`,
-        limitation: 'This correlation reflects observed temporal co-movement and does not prove direct biological causation.',
+        confidenceReason: `Environmental correlation detected an association between ${assoc.environmentLabel} and ${assoc.plantLabel}.`,
+        title: `${assoc.environmentLabel} Drift Coincided with Target Deviation`,
+        farmerMessage: `Your nutrient solution showed environmental drift during a period when ${assoc.environmentLabel.toLowerCase()} shifted away from target.`,
+        farmerWhy: `The environmental readings drifted alongside changes in the ${assoc.environmentLabel.toLowerCase()} channel.`,
+        farmerAction: 'Check the reservoir conditions and verify dosing and buffer levels.',
+        technicalMessage: `Empirical association: ${assoc.environmentLabel} shift (${assoc.environmentDirection}) coincided with ${assoc.plantLabel} deviation. Method: ${assoc.correlationMethod}, N=${assoc.sampleSize}.`,
+        limitation: 'This correlation reflects observed temporal co-movement across sensor telemetry channels.',
         evidenceIds: assoc.evidenceIds || [],
         reasoningEventId: latestReasoningEvent?.id,
         changeEventIds: [],
@@ -783,7 +516,7 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
         firstDetectedAt: now,
         lastDetectedAt: now,
         persistenceWindowMs: 0,
-        recommendedAction: 'Verify solution chemistry against crop targets and observe plant recovery trajectory.',
+        recommendedAction: 'Verify solution chemistry against crop targets and maintain regular monitoring.',
         source: 'correlation',
       });
     } else if (storedAlertMap.has(alertIdMultimodal) && !isTemporalOrLagged) {
@@ -811,7 +544,7 @@ export function evaluatePlantAlerts(inputs: EvaluateAlertsInputs): PlantAlertSum
         updatedAt: now,
         status: 'ACTIVE',
         severity: 'ATTENTION',
-        category: changeEvent.category === 'visual' ? 'PLANT_HEALTH' : 'ENVIRONMENT',
+        category: 'ENVIRONMENT',
         triggerType: 'what_changed',
         metric: changeEvent.metric,
         currentValue: changeEvent.currentValue !== null && changeEvent.currentValue !== undefined ? String(changeEvent.currentValue) : undefined,

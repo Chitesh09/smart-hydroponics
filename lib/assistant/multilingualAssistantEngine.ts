@@ -10,7 +10,7 @@ export interface GroundedTextResponse {
   text: string;
   language: SupportedLanguageCode;
   mode: AssistantMode;
-  epistemicBadges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'>;
+  epistemicBadges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'>;
 }
 
 /**
@@ -23,12 +23,11 @@ export async function generatePlantTextResponse(
   mode: AssistantMode = 'farmer'
 ): Promise<GroundedTextResponse> {
   const query = rawQuery.trim().toLowerCase();
-  const { plant, visualState, environment, historical, predictions, recommendations } = context;
+  const { plant, environment, historical, predictions, recommendations } = context;
 
   const hasPh = environment.ph !== undefined && !environment.isTelemetryStale;
   const hasTds = environment.tds !== undefined && !environment.isTelemetryStale;
   const hasWater = environment.waterLevel !== undefined && !environment.isTelemetryStale;
-  const hasVisual = visualState.healthScore !== undefined && visualState.healthState !== 'unknown';
 
   const isKn = language === 'kn';
 
@@ -51,7 +50,7 @@ export async function generatePlantTextResponse(
     }
 
     const currentWl = Math.round(environment.waterLevel ?? 0);
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
 
     if (currentWl < 25) {
       badges.push('grower_advisory');
@@ -103,37 +102,17 @@ export async function generatePlantTextResponse(
     query.includes('chlorosis') ||
     query.includes('necrosis')
   ) {
-    if (!hasVisual) {
-      const text = isKn
-        ? 'ಕ್ಯಾಮೆರಾ ಸಕ್ರಿಯವಾಗಿಲ್ಲದ ಕಾರಣ ಎಲೆಗಳ ಸ್ಥಿತಿಯನ್ನು ನೋಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಲೈವ್ ಕ್ಯಾಮೆರಾವನ್ನು ಆನ್ ಮಾಡಿ.'
-        : 'The plant camera is inactive, so I cannot visually inspect the foliage. Please enable the camera stream.';
-      return { text, language, mode, epistemicBadges: [] };
-    }
-
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['visual_observation'];
-    const visualScore = visualState.healthScore ?? 0;
-    const yellowIndicator = visualState.indicators.find((ind) => ind.toLowerCase().includes('yellow') || ind.toLowerCase().includes('chlorosis'));
-    const brownIndicator = visualState.indicators.find((ind) => ind.toLowerCase().includes('brown') || ind.toLowerCase().includes('necrotic'));
-
-    if (yellowIndicator || brownIndicator || visualState.healthState === 'possible_anomaly' || visualState.healthState === 'significant_anomaly') {
-      badges.push('grower_advisory');
-      const text = isKn
-        ? (mode === 'farmer'
-            ? `ಕ್ಯಾಮೆರಾ ವೀಕ್ಷಣೆಯ ಪ್ರಕಾರ ಎಲೆಗಳಲ್ಲಿ ಸ್ವಲ್ಪ ಹಳದಿ ಅಥವಾ ಕಲೆಗಳು ಕಾಣಿಸುತ್ತಿವೆ (ದೃಶ್ಯ ಆರೋಗ್ಯ ಸ್ಕೋರ್: ${visualScore}/100). ಪೋಷಕಾಂಶಗಳ ಸಮತೋಲನವನ್ನು ಪರೀಕ್ಷಿಸಿ.`
-            : `ದೃಶ್ಯ ವಿಶ್ಲೇಷಣೆ: ಎಲೆಗಳಲ್ಲಿ ದೃಶ್ಯ ಅಸಹಜತೆ ಕಂಡುಬಂದಿದೆ (${visualState.indicators.join(', ') || 'ಬದಲಾವಣೆ'}). ಆಪ್ಟಿಕಲ್ ಸ್ಕೋರ್: ${visualScore}/100.`)
-        : (mode === 'farmer'
-            ? `Camera diagnostics detect some yellowing or spots on the leaves (visual health score: ${visualScore}/100). Check nutrient balance and pH.`
-            : `Visual diagnostic: Optical stress detected (${visualState.indicators.join(', ') || 'Anomalous reflectance'}). Visual score is ${visualScore}/100.`);
-      return { text, language, mode, epistemicBadges: badges };
-    }
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
+    const currentPh = environment.ph?.toFixed(2) ?? '--';
+    const currentTds = Math.round(environment.tds ?? 0);
 
     const text = isKn
       ? (mode === 'farmer'
-          ? `ಕ್ಯಾಮೆರಾ ವೀಕ್ಷಣೆಯ ಪ್ರಕಾರ ನಿಮ್ಮ ಗಿಡದ ಎಲೆಗಳು ಹಸಿರಾಗಿ ಮತ್ತು ಆರೋಗ್ಯಕರವಾಗಿವೆ (ಸ್ಕೋರ್: ${visualScore}/100). ಯಾವುದೇ ಹಳದಿ ಕಲೆಗಳಿಲ್ಲ.`
-          : `ಎಲೆಗಳ ವರ್ಣದ್ರವ್ಯ ವಿಶ್ಲೇಷಣೆ ಅತ್ಯುತ್ತಮವಾಗಿದೆ (${visualScore}/100). ಹಸಿರು ವರ್ಣದ್ರವ್ಯ (ExG) ಸಾಂದ್ರತೆ ಸ್ಥಿರವಾಗಿದೆ.`)
+          ? `ಹೈಡ್ರೋಸ್ಮಾರ್ಟ್ ಸೆನ್ಸರ್‌ಗಳ ಮೂಲಕ ಸಸ್ಯದ ಬೇರಿನ ವಲಯವನ್ನು ಮೇಲ್ವಿಚಾರಣೆ ಮಾಡುತ್ತದೆ. ಪ್ರಸ್ತುತ pH: ${currentPh}, ರಸಗೊಬ್ಬರ (TDS): ${currentTds} PPM. ಎಲೆಗಳ ಆರೋಗ್ಯಕ್ಕೆ ಈ ನಿಯತಾಂಕಗಳನ್ನು ಸರಿಯಾಗಿ ಇರಿಸಿ.`
+          : `ರೂಟ್-ಝೋನ್ ಟೆಲಿಮೆಟ್ರಿ: pH: ${currentPh}, TDS: ${currentTds} PPM, ನೀರಿನ ಮಟ್ಟ: ${Math.round(environment.waterLevel ?? 0)}%. ಸೆನ್ಸರ್ ರೀಡಿಂಗ್‌ಗಳು ಸಮತೋಲನದಲ್ಲಿವೆ.`)
       : (mode === 'farmer'
-          ? `Your plant leaves look vibrant and green through the camera lens (visual score: ${visualScore}/100). No significant discoloration.`
-          : `Canopy optical analysis is nominal (${visualScore}/100). Healthy chlorophyll ExG indices across foliage area.`);
+          ? `HydroSmart monitors plant health through root-zone sensors. Current telemetry: pH is ${currentPh}, TDS is ${currentTds} PPM, and water is ${Math.round(environment.waterLevel ?? 0)}%. Check these to maintain foliage health.`
+          : `Root-zone telemetry: pH ${currentPh}, TDS ${currentTds} PPM, Water ${Math.round(environment.waterLevel ?? 0)}%. Solution parameters are actively monitored.`);
     return { text, language, mode, epistemicBadges: badges };
   }
 
@@ -159,7 +138,7 @@ export async function generatePlantTextResponse(
     }
 
     const currentTds = Math.round(environment.tds ?? 0);
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
 
     if (currentTds < 600) {
       badges.push('grower_advisory');
@@ -213,7 +192,7 @@ export async function generatePlantTextResponse(
     }
 
     const phVal = environment.ph ?? 7.0;
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
 
     if (phVal < 5.5) {
       badges.push('grower_advisory');
@@ -262,10 +241,9 @@ export async function generatePlantTextResponse(
     query.includes('condition') ||
     query.includes('wellbeing')
   ) {
-    const healthScore = visualState.healthScore ?? 88;
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = [
+    const healthScore = historical.overallHealthScore ?? 88;
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = [
       'measured_fact',
-      'visual_observation',
     ];
 
     const isHealthy = healthScore >= 75 && (!hasWater || (environment.waterLevel ?? 0) >= 30);
@@ -274,7 +252,7 @@ export async function generatePlantTextResponse(
       const text = isKn
         ? (mode === 'farmer'
             ? `ನಾನು ತುಂಬಾ ಚೆನ್ನಾಗಿದ್ದೇನೆ! ನನ್ನ ಆರೋಗ್ಯ ಸ್ಕೋರ್ ${healthScore}/100 ಇದೆ. ನೀರು (${Math.round(environment.waterLevel ?? 80)}%) ಮತ್ತು ಪೋಷಕಾಂಶಗಳು ಸಮತೋಲನದಲ್ಲಿವೆ.`
-            : `ಒಟ್ಟಾರೆ ವ್ಯವಸ್ಥೆಯ ಸ್ಥಿತಿ ಅತ್ಯುತ್ತಮವಾಗಿದೆ. ಆಪ್ಟಿಕಲ್ ಸ್ಕೋರ್: ${healthScore}/100, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM.`)
+            : `ಒಟ್ಟಾರೆ ವ್ಯವಸ್ಥೆಯ ಸ್ಥಿತಿ ಅತ್ಯುತ್ತಮವಾಗಿದೆ. ಪರಿಸರ ಸ್ಕೋರ್: ${healthScore}/100, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM.`)
         : (mode === 'farmer'
             ? `I am doing great! My overall health score is ${healthScore}/100. Water level (${Math.round(environment.waterLevel ?? 80)}%) and nutrients are balanced.`
             : `System state is optimal. Health index: ${healthScore}/100, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM, Water: ${Math.round(environment.waterLevel ?? 80)}%.`);
@@ -305,18 +283,17 @@ export async function generatePlantTextResponse(
     query.includes('progress') ||
     query.includes('bigger')
   ) {
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = [
-      'visual_observation',
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = [
+      'measured_fact',
       'mathematical_projection',
     ];
-    const growthTrend = historical.longitudinalTrend || 'stable';
     const text = isKn
       ? (mode === 'farmer'
-          ? `ಕ್ಯಾಮೆರಾ ವೀಕ್ಷಣೆಯ ಪ್ರಕಾರ ನನ್ನ ಎಲೆಗಳ ಹರಡುವಿಕೆ ಸ್ಥಿರವಾಗಿ ಬೆಳೆಯುತ್ತಿದೆ (${historical.canopyGrowthDelta >= 0 ? '+' : ''}${historical.canopyGrowthDelta}% ಬದಲಾವಣೆ).`
-          : `ಕಾಲಾನುಕ್ರಮ ದೃಶ್ಯ ಬೆಳವಣಿಗೆ: ಮೇಲಾವರಣದ ವಿಸ್ತೀರ್ಣವು ${growthTrend === 'improving' ? 'ಧನಾತ್ಮಕ' : 'ಸ್ಥಿರ'} ಪ್ರವೃತ್ತಿಯಲ್ಲಿದೆ (${historical.canopyGrowthDelta}% ಡೆಲ್ಟಾ).`)
+          ? `ಗಿಡವು ${plant.daysMonitored} ದಿನಗಳಿಂದ ಬೆಳೆಯುತ್ತಿದೆ (${plant.growthStage} ಹಂತ). ನೀರಿನ ಮತ್ತು ರಸಗೊಬ್ಬರದ ಬಳಕೆ ಸ್ಥಿರವಾಗಿದೆ.`
+          : `ಬೆಳವಣಿಗೆಯ ದಿನಗಳು: ${plant.daysMonitored} ದಿನಗಳು (${plant.growthStage} ಹಂತ). ಪರಿಸರ ನಿಯತಾಂಕಗಳು ಸ್ಥಿರವಾಗಿವೆ.`)
       : (mode === 'farmer'
-          ? `Based on camera observations, canopy growth is steady (${historical.canopyGrowthDelta >= 0 ? '+' : ''}${historical.canopyGrowthDelta}% change).`
-          : `Time-series canopy growth trajectory is ${growthTrend} with ${historical.canopyGrowthDelta}% optical canopy area delta.`);
+          ? `Plant has been monitored for ${plant.daysMonitored} days in the ${plant.growthStage} stage. Solution uptake is steady.`
+          : `Cultivation cycle: ${plant.daysMonitored} days elapsed (${plant.growthStage} stage). Telemetry stability is nominal.`);
     return { text, language, mode, epistemicBadges: badges };
   }
 
@@ -332,7 +309,7 @@ export async function generatePlantTextResponse(
     query.includes('task') ||
     query.includes('fix')
   ) {
-    const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['grower_advisory'];
+    const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['grower_advisory'];
     const primaryRec = recommendations.items[0]?.action || recommendations.items[0]?.title || (isKn ? 'ಎಲ್ಲಾ ಸೆನ್ಸರ್‌ಗಳು ಸಾಮಾನ್ಯವಾಗಿವೆ. ನಿಯಮಿತ ಮೇಲ್ವಿಚಾರಣೆ ಮುಂದುವರಿಸಿ.' : 'All sensors are in nominal range. Continue regular monitoring.');
 
     const text = isKn
@@ -346,14 +323,14 @@ export async function generatePlantTextResponse(
   }
 
   // 8. General / Contextual Fallback
-  const badges: Array<'measured_fact' | 'visual_observation' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
+  const badges: Array<'measured_fact' | 'mathematical_projection' | 'grower_advisory'> = ['measured_fact'];
   const text = isKn
     ? (mode === 'farmer'
-        ? `ನಾನು ನಿಮ್ಮ ${plant.species} ಗಿಡ. ನನ್ನ ನೀರಿನ ಮಟ್ಟ ${Math.round(environment.waterLevel ?? 80)}%, pH ${environment.ph?.toFixed(1) ?? '6.1'}, ಮತ್ತು ಆರೋಗ್ಯ ${visualState.healthScore ?? 90}/100 ಇದೆ. ನೀರು, ಗೊಬ್ಬರ ಅಥವಾ ಎಲೆಗಳ ಬಗ್ಗೆ ನೀವು ಕೇಳಬಹುದು.`
-        : `ಹೈಡ್ರೋಪೋನಿಕ್ ಸ್ಥಿತಿ ಸಾರಾಂಶ: ಸಸ್ಯ: ${plant.species}, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM, ನೀರು: ${Math.round(environment.waterLevel ?? 80)}%, ದೃಶ್ಯ ಸ್ಕೋರ್: ${visualState.healthScore ?? 90}/100.`)
+        ? `ನಾನು ನಿಮ್ಮ ${plant.species} ಗಿಡ. ನನ್ನ ನೀರಿನ ಮಟ್ಟ ${Math.round(environment.waterLevel ?? 80)}%, pH ${environment.ph?.toFixed(1) ?? '6.1'}, ಮತ್ತು ಆರೋಗ್ಯ ಸ್ಕೋರ್ ${historical.overallHealthScore ?? 90}/100 ಇದೆ. ನೀರು ಅಥವಾ ರಸಗೊಬ್ಬರದ ಬಗ್ಗೆ ನೀವು ಕೇಳಬಹುದು.`
+        : `ಹೈಡ್ರೋಪೋನಿಕ್ ಸ್ಥಿತಿ ಸಾರಾಂಶ: ಸಸ್ಯ: ${plant.species}, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM, ನೀರು: ${Math.round(environment.waterLevel ?? 80)}%, ಆರೋಗ್ಯ ಸ್ಕೋರ್: ${historical.overallHealthScore ?? 90}/100.`)
     : (mode === 'farmer'
-        ? `I am your monitored ${plant.species}. My reservoir is at ${Math.round(environment.waterLevel ?? 80)}%, pH is ${environment.ph?.toFixed(1) ?? '6.1'}, and visual health is ${visualState.healthScore ?? 90}/100. Feel free to ask about water, nutrients, or leaf condition!`
-        : `HydroSmart telemetry snapshot: Crop: ${plant.species}, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM, Water: ${Math.round(environment.waterLevel ?? 80)}%, Visual Health: ${visualState.healthScore ?? 90}/100.`);
+        ? `I am your monitored ${plant.species}. My reservoir is at ${Math.round(environment.waterLevel ?? 80)}%, pH is ${environment.ph?.toFixed(1) ?? '6.1'}, and overall health score is ${historical.overallHealthScore ?? 90}/100. Feel free to ask about water, nutrients, or solution balance!`
+        : `HydroSmart telemetry snapshot: Crop: ${plant.species}, pH: ${environment.ph?.toFixed(2) ?? '6.10'}, TDS: ${Math.round(environment.tds ?? 950)} PPM, Water: ${Math.round(environment.waterLevel ?? 80)}%, Environmental Health: ${historical.overallHealthScore ?? 90}/100.`);
 
   return { text, language, mode, epistemicBadges: badges };
 }
