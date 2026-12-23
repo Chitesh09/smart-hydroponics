@@ -44,7 +44,7 @@ export interface MetricTelemetry {
 
 export interface SensorReading {
   waterLevel: number;
-  distance: number;
+  distance?: number;
   ph: number;
   tds: number;
   timestamp: number;
@@ -235,6 +235,41 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
   const keepReadingRef = useRef(false);
   const lastUpdateRef = useRef<number | null>(null);
   const lastHeartbeatRef = useRef<number>(0);
+  const modeRef = useRef<'real' | 'simulation'>(mode);
+  const connectionStateRef = useRef<ConnectionState>(connectionState);
+  const latestReadingRef = useRef<SensorReading | null>(latestReading);
+  const pendingLiveRef = useRef<{ ph?: number; tds?: number; waterLevel?: number; distance?: number }>({});
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    connectionStateRef.current = connectionState;
+  }, [connectionState]);
+
+  useEffect(() => {
+    latestReadingRef.current = latestReading;
+  }, [latestReading]);
+
+  // Clear stale simulation buffers and readings when transitioning to live ESP32 hardware
+  const resetLiveHardwareState = useCallback(() => {
+    phWindowRef.current = [];
+    tdsWindowRef.current = [];
+    distWindowRef.current = [];
+    pendingLiveRef.current = {};
+    latestReadingRef.current = null;
+    lastUpdateRef.current = null;
+    setLatestReading(null);
+    setLastUpdateTime(null);
+    setHistory([]);
+    setIsStale(true);
+    setPacketsReceived(0);
+    setValidPacketsReceived(0);
+    setPacketsCorrupted(0);
+    setLastPacketValid(null);
+    setLastPacketError(null);
+  }, []);
 
   // Add Log Entry Helper
   const addTelemetryLog = useCallback((
@@ -474,6 +509,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
     if (mode !== 'simulation') return;
 
     const interval = setInterval(() => {
+      // Strictly never emit simulation values while hardware is connected or real mode is active
+      if (modeRef.current !== 'simulation' || connectionStateRef.current === 'connected') return;
+
       const now = Date.now();
       const mockRawObj = {
         ph: parseFloat((6.05 + Math.sin(now / 15000) * 0.15 + (Math.random() - 0.5) * 0.03).toFixed(2)),
@@ -573,7 +611,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
 
             setPacketsReceived((p) => p + 1);
 
-            const validation = validateAndSanitizePacket(rawPacket, calibrationProfileRef.current);
+            const validation = validateAndSanitizePacket(rawPacket, calibrationProfileRef.current, {
+              authoritativeSource: true,
+            });
 
             // Increment packet stats
             setDevices((prev) =>
@@ -617,52 +657,73 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
               setLastPacketError(null);
               setValidPacketsReceived((v) => v + 1);
 
-              // Update noise buffers
+              // Update noise-detection rolling buffers for diagnostics ONLY
+              // (Do NOT filter/alter the live ESP32 values displayed to the user)
               if (r.ph !== undefined) phWindowRef.current = [...phWindowRef.current, r.ph].slice(-5);
               if (r.tds !== undefined) tdsWindowRef.current = [...tdsWindowRef.current, r.tds].slice(-5);
               if (r.distance !== undefined) distWindowRef.current = [...distWindowRef.current, r.distance].slice(-5);
-
-              const filteredPh = applyMovingMedianFilter(phWindowRef.current) || (r.ph ?? 6.0);
-              const filteredTds = applyMovingMedianFilter(tdsWindowRef.current) || (r.tds ?? 1000);
-              const filteredDist = applyMovingMedianFilter(distWindowRef.current) || (r.distance ?? 23.5);
 
               const isPhNoisy = detectSensorNoise(phWindowRef.current, 0.35);
               const isTdsNoisy = detectSensorNoise(tdsWindowRef.current, 80.0);
               const isDistNoisy = detectSensorNoise(distWindowRef.current, 5.0);
 
               const qualityObj: Record<'ph' | 'tds' | 'waterLevel' | 'distance', SensorQualityStatus> = {
-                ph: isPhNoisy ? 'NOISY' : (validation.quality?.ph || 'VALID'),
-                tds: isTdsNoisy ? 'NOISY' : (validation.quality?.tds || 'VALID'),
-                waterLevel: isDistNoisy ? 'NOISY' : (validation.quality?.waterLevel || 'VALID'),
-                distance: isDistNoisy ? 'NOISY' : (validation.quality?.distance || 'VALID'),
+                ph: isPhNoisy ? 'NOISY' : (validation.quality?.ph || 'INVALID'),
+                tds: isTdsNoisy ? 'NOISY' : (validation.quality?.tds || 'INVALID'),
+                waterLevel: isDistNoisy ? 'NOISY' : (validation.quality?.waterLevel || 'INVALID'),
+                distance: isDistNoisy ? 'NOISY' : (validation.quality?.distance || 'INVALID'),
               };
 
-              setLatestReading((prev) => {
-                const base = prev || { ph: 6.0, tds: 1000, waterLevel: 85, distance: 23.5, timestamp: now };
+              // Accumulate fields from authoritative live ESP32 packets (handles multi-line plain text as well as single JSON lines)
+              const isCompletePacket = r.ph !== undefined && r.tds !== undefined && r.waterLevel !== undefined;
+              const prevLive = latestReadingRef.current?.source === 'esp32_serial' ? latestReadingRef.current : null;
+
+              if (isCompletePacket) {
+                pendingLiveRef.current = {
+                  ph: r.ph,
+                  tds: r.tds,
+                  waterLevel: r.waterLevel,
+                  distance: r.distance,
+                };
+              } else {
+                if (r.ph !== undefined) pendingLiveRef.current.ph = r.ph;
+                if (r.tds !== undefined) pendingLiveRef.current.tds = r.tds;
+                if (r.waterLevel !== undefined) pendingLiveRef.current.waterLevel = r.waterLevel;
+                if (r.distance !== undefined) pendingLiveRef.current.distance = r.distance;
+              }
+
+              const nextPh = isCompletePacket ? r.ph : (r.ph ?? prevLive?.ph ?? pendingLiveRef.current.ph);
+              const nextTds = isCompletePacket ? r.tds : (r.tds ?? prevLive?.tds ?? pendingLiveRef.current.tds);
+              const nextWL = isCompletePacket ? r.waterLevel : (r.waterLevel ?? prevLive?.waterLevel ?? pendingLiveRef.current.waterLevel);
+              const nextDist = isCompletePacket ? r.distance : (r.distance ?? prevLive?.distance ?? pendingLiveRef.current.distance);
+
+              // Only commit reading once we have real firmware values for all three core metrics (no fake defaults)
+              if (nextPh !== undefined && nextTds !== undefined && nextWL !== undefined) {
                 const updated: SensorReading = {
-                  ph: filteredPh,
-                  tds: filteredTds,
-                  waterLevel: r.waterLevel !== undefined ? r.waterLevel : base.waterLevel,
-                  distance: filteredDist,
+                  ph: nextPh,
+                  tds: nextTds,
+                  waterLevel: nextWL,
+                  distance: nextDist,
                   timestamp: now,
-                  source: 'esp32_serial', // Real physical hardware reading
-                  rawPh: raw?.ph,
-                  rawTds: raw?.tds,
-                  rawDistance: raw?.distance,
-                  rawWaterLevel: raw?.waterLevel,
+                  source: 'esp32_serial', // Authoritative physical hardware reading
+                  rawPh: raw?.ph ?? nextPh,
+                  rawTds: raw?.tds ?? nextTds,
+                  rawDistance: raw?.distance ?? nextDist,
+                  rawWaterLevel: raw?.waterLevel ?? nextWL,
                   quality: qualityObj,
                   overallQuality: isPhNoisy || isTdsNoisy || isDistNoisy ? 'NOISY' : 'VALID',
                   metrics: {
-                    ph: { raw: raw?.ph ?? r.ph ?? 6.0, calibrated: r.ph ?? 6.0, filtered: filteredPh, quality: qualityObj.ph },
-                    tds: { raw: raw?.tds ?? r.tds ?? 1000, calibrated: r.tds ?? 1000, filtered: filteredTds, quality: qualityObj.tds },
-                    waterLevel: { raw: raw?.waterLevel ?? r.waterLevel ?? 85, calibrated: r.waterLevel ?? 85, filtered: r.waterLevel ?? 85, quality: qualityObj.waterLevel },
-                    distance: { raw: raw?.distance ?? r.distance ?? 23.5, calibrated: r.distance ?? 23.5, filtered: filteredDist, quality: qualityObj.distance },
+                    ph: { raw: raw?.ph ?? nextPh, calibrated: nextPh, filtered: nextPh, quality: qualityObj.ph },
+                    tds: { raw: raw?.tds ?? nextTds, calibrated: nextTds, filtered: nextTds, quality: qualityObj.tds },
+                    waterLevel: { raw: raw?.waterLevel ?? nextWL, calibrated: nextWL, filtered: nextWL, quality: qualityObj.waterLevel },
+                    distance: { raw: raw?.distance ?? nextDist ?? 0, calibrated: nextDist ?? 0, filtered: nextDist ?? 0, quality: qualityObj.distance },
                   },
                 };
 
+                latestReadingRef.current = updated;
+                setLatestReading(updated);
                 setHistory((h) => [...h, updated].slice(-60));
-                return updated;
-              });
+              }
             }
           }
         }
@@ -671,6 +732,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
       console.warn('[ESP32 Web Serial] Reader stream error (cable disconnected/reboot):', streamErr);
       addTelemetryLog('error', 'Serial Stream Interrupted', 'Device disconnected or USB link severed.');
       keepReadingRef.current = false;
+      try {
+        sessionStorage.removeItem('hydrosmart_esp32_desired');
+      } catch {}
       if (readerRef.current) {
         try { await readerRef.current.cancel(); } catch {}
         try { (readerRef.current as unknown as ReadableStreamDefaultReader).releaseLock(); } catch {}
@@ -733,6 +797,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
 
       setConnectionState('connected');
       setModeState('real');
+      modeRef.current = 'real';
+      connectionStateRef.current = 'connected';
+      resetLiveHardwareState();
       keepReadingRef.current = true;
       lastHeartbeatRef.current = Date.now();
       try {
@@ -771,7 +838,7 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
       addTelemetryLog('error', 'Reconnection Failed', msg);
       return false;
     }
-  }, [activeDeviceId, addTelemetryLog, checkAuthorizedPorts, readSerialLoop]);
+  }, [activeDeviceId, addTelemetryLog, checkAuthorizedPorts, readSerialLoop, resetLiveHardwareState]);
 
   // Connect Web Serial Port (Invokes browser port picker via user click)
   const connect = useCallback(async () => {
@@ -800,6 +867,9 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
 
       setConnectionState('connected');
       setModeState('real');
+      modeRef.current = 'real';
+      connectionStateRef.current = 'connected';
+      resetLiveHardwareState();
       keepReadingRef.current = true;
       lastHeartbeatRef.current = Date.now();
       try {
@@ -851,7 +921,7 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
         addTelemetryLog('error', 'Connection Error', genMsg);
       }
     }
-  }, [activeDeviceId, addTelemetryLog, readSerialLoop]);
+  }, [activeDeviceId, addTelemetryLog, readSerialLoop, resetLiveHardwareState]);
 
   // Disconnect Port
   const disconnect = useCallback(async () => {
@@ -944,9 +1014,17 @@ export function ESP32SerialProvider({ children }: { children: React.ReactNode })
     if (newMode === 'simulation' && connectionState === 'connected') {
       disconnect();
     }
+    modeRef.current = newMode;
+    if (newMode === 'real') {
+      resetLiveHardwareState();
+    } else {
+      phWindowRef.current = [];
+      tdsWindowRef.current = [];
+      distWindowRef.current = [];
+    }
     setModeState(newMode);
     addTelemetryLog('info', `Mode Switched to ${newMode.toUpperCase()}`);
-  }, [connectionState, disconnect, addTelemetryLog]);
+  }, [connectionState, disconnect, addTelemetryLog, resetLiveHardwareState]);
 
   // Active Device Object
   const activeDevice = useMemo(() => {

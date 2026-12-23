@@ -17,7 +17,10 @@ import { getFarmerCopy, getLocalizedLifecycleState } from '@/lib/intelligence/fa
 
 import styles from './page.module.css';
 
-const DEFAULT_READING = { ph: 6.0, tds: 1000, waterLevel: 85, distance: 23.5, timestamp: 0 };
+function formatReadingValue(val: number | undefined, maxDecimals: number): string {
+  if (val === undefined || !Number.isFinite(val)) return '--';
+  return Number.isInteger(val) ? String(val) : val.toFixed(maxDecimals);
+}
 
 export default function Dashboard() {
   const { currentUser, userProfile } = useAuth();
@@ -46,7 +49,7 @@ export default function Dashboard() {
 
   const copy = getFarmerCopy(language);
   const isKn = language === 'kn';
-  const reading = latestReading || DEFAULT_READING;
+  const reading = latestReading;
   const isTelemetryAvailable = latestReading !== null && !isStale;
 
   // Greeting
@@ -95,7 +98,7 @@ export default function Dashboard() {
       ph: history.map((item) => item.ph),
       tds: history.map((item) => item.tds),
       waterLevel: history.map((item) => item.waterLevel),
-      distance: history.map((item) => item.distance),
+      distance: history.map((item) => item.distance ?? 0),
     };
 
     const configs = {
@@ -136,7 +139,7 @@ export default function Dashboard() {
   const [secondsAgo, setSecondsAgo] = useState<number | null>(null);
   useEffect(() => {
     const updateTime = () => {
-      if (reading.timestamp) {
+      if (reading?.timestamp) {
         setSecondsAgo(Math.max(0, Math.floor((Date.now() - reading.timestamp) / 1000)));
       } else {
         setSecondsAgo(null);
@@ -145,7 +148,7 @@ export default function Dashboard() {
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
-  }, [reading.timestamp]);
+  }, [reading?.timestamp]);
 
   const activeProfile = digitalProfile || plantProfile;
 
@@ -313,7 +316,7 @@ export default function Dashboard() {
                 {isKn ? copy.ui.waterLevelLabel : 'Water Level'}
               </span>
               <span className={styles.pillarMetric}>
-                {reading.waterLevel !== undefined ? `${Math.round(reading.waterLevel)}%` : '--'}
+                {reading?.waterLevel !== undefined ? `${formatReadingValue(reading.waterLevel, 1)}%` : '--'}
               </span>
               <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.waterColor})` }}>
                 {farmerSemanticState.waterMessage}
@@ -326,7 +329,7 @@ export default function Dashboard() {
                 {isKn ? copy.ui.nutrientLevelLabel : 'Nutrient (TDS)'}
               </span>
               <span className={styles.pillarMetric}>
-                {reading.tds !== undefined ? `${Math.round(reading.tds)} PPM` : '--'}
+                {reading?.tds !== undefined ? `${formatReadingValue(reading.tds, 1)} PPM` : '--'}
               </span>
               <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.nutrientColor})` }}>
                 {farmerSemanticState.nutrientMessage}
@@ -339,16 +342,16 @@ export default function Dashboard() {
                 {isKn ? copy.ui.solutionAcidityLabel : 'Solution pH'}
               </span>
               <span className={styles.pillarMetric}>
-                {reading.ph !== undefined ? reading.ph.toFixed(2) : '--'}
+                {reading?.ph !== undefined ? reading.ph.toFixed(2) : '--'}
               </span>
               <span className={styles.pillarValue} style={{ color: `var(--color-${farmerSemanticState.nutrientColor})` }}>
-                {isKn ? `pH ${reading.ph !== undefined ? reading.ph.toFixed(1) : '--'}` : `Target: ${cropIdentity.targetProfile.phMin}-${cropIdentity.targetProfile.phMax}`}
+                {isKn ? `pH ${reading?.ph !== undefined ? reading.ph.toFixed(2) : '--'}` : `Target: ${cropIdentity.targetProfile.phMin}-${cropIdentity.targetProfile.phMax}`}
               </span>
             </div>
           </div>
 
           <div style={{ fontSize: '11px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-            HC-SR04 Ultrasonic ({reading.distance?.toFixed(1) ?? '--'} cm) · Analog pH Sensor · Gravity TDS Probe
+            HC-SR04 Ultrasonic ({reading?.distance !== undefined && Number.isFinite(reading.distance) ? `${reading.distance.toFixed(1)} cm` : '--'}) · Analog pH Sensor · Gravity TDS Probe
           </div>
         </div>
 

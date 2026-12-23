@@ -28,14 +28,27 @@ export const DEFAULT_CALIBRATION: DeviceCalibrationConfig = {
   heartbeatTimeoutMs: 5000,
 };
 
+export interface PacketValidationOptions {
+  /**
+   * When true, treats the incoming packet (e.g., from ESP32 firmware over Web Serial)
+   * as the authoritative source of truth:
+   * - Does NOT apply a second frontend calibration (slope/offset/factor).
+   * - Does NOT recalculate waterLevel from distance when waterLevel is already provided.
+   * - Preserves original numeric precision from the firmware.
+   */
+  authoritativeSource?: boolean;
+}
+
 /**
  * Validate and sanitize raw serial input from ESP32 against physical limits
  * Maintains strict separation between rawReading and calibrated sanitizedReading.
  */
 export function validateAndSanitizePacket(
   rawInput: string,
-  calibrationOrProfile: DeviceCalibrationConfig | SensorCalibrationProfile = DEFAULT_CALIBRATION
+  calibrationOrProfile: DeviceCalibrationConfig | SensorCalibrationProfile = DEFAULT_CALIBRATION,
+  options: PacketValidationOptions = {}
 ): RawPacketValidationResult {
+  const { authoritativeSource = false } = options;
   const trimmed = rawInput.trim();
   if (!trimmed) {
     return { isValid: false, errorMessage: 'Empty packet received' };
@@ -44,33 +57,54 @@ export function validateAndSanitizePacket(
   let parsed: Record<string, unknown> | null = null;
   let isHeartbeat = false;
 
-  // 1. Try parsing JSON
+  // 1. Try parsing JSON (strictly supports newline-terminated JSON objects, even with a short prefix)
   try {
     const jsonCandidate = JSON.parse(trimmed);
-    if (jsonCandidate && typeof jsonCandidate === 'object') {
+    if (jsonCandidate && typeof jsonCandidate === 'object' && !Array.isArray(jsonCandidate)) {
       parsed = jsonCandidate as Record<string, unknown>;
       if (parsed.type === 'heartbeat' || parsed.event === 'heartbeat') {
         isHeartbeat = true;
       }
     }
   } catch {
-    // 2. Regex fallback for line-based plain serial output (e.g. "pH: 6.2 | TDS: 950 | Level: 80%")
-    const phMatch = trimmed.match(/(?:ph|ph\s*value|ph=)\s*:?\s*([0-9.]+)/i);
-    const tdsMatch = trimmed.match(/(?:tds|tds\s*value|tds=)\s*:?\s*([0-9.]+)/i);
-    const wlMatch = trimmed.match(/(?:wl|water\s*level|level=)\s*:?\s*([0-9.]+)/i);
-    const distMatch = trimmed.match(/(?:distance|dist|distance=)\s*:?\s*([0-9.]+)/i);
-    const hbMatch = trimmed.match(/(?:heartbeat|ping|alive)/i);
-
-    if (hbMatch) {
-      isHeartbeat = true;
+    // Attempt to extract embedded JSON object if line had serial boot noise/prefix
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        const embedded = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+        if (embedded && typeof embedded === 'object' && !Array.isArray(embedded)) {
+          parsed = embedded as Record<string, unknown>;
+          if (parsed.type === 'heartbeat' || parsed.event === 'heartbeat') {
+            isHeartbeat = true;
+          }
+        }
+      } catch {
+        // Fall through to plain-text regex parser
+      }
     }
 
-    if (phMatch || tdsMatch || wlMatch || distMatch) {
-      parsed = {};
-      if (phMatch) parsed.ph = parseFloat(phMatch[1]);
-      if (tdsMatch) parsed.tds = parseFloat(tdsMatch[1]);
-      if (wlMatch) parsed.waterLevel = parseFloat(wlMatch[1]);
-      if (distMatch) parsed.distance = parseFloat(distMatch[1]);
+    if (!parsed) {
+      // 2. Regex fallback for line-based plain serial output
+      // Supports ":" and "=" delimiters, optional negative signs, and common aliases
+      // e.g. "pH: 6.2 | TDS: 950 | Level: 80%" or "WL=87%,pH=6.5,tds=170ppm"
+      const phMatch = trimmed.match(/(?:^|[\s,|;])ph(?:\s*value)?\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      const tdsMatch = trimmed.match(/(?:^|[\s,|;])tds(?:\s*value)?\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      const wlMatch = trimmed.match(/(?:^|[\s,|;])(?:wl|water\s*level|waterlevel|water|level)\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      const distMatch = trimmed.match(/(?:^|[\s,|;])(?:distance|dist)\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      const hbMatch = trimmed.match(/(?:heartbeat|ping|alive)/i);
+
+      if (hbMatch) {
+        isHeartbeat = true;
+      }
+
+      if (phMatch || tdsMatch || wlMatch || distMatch) {
+        parsed = {};
+        if (phMatch) parsed.ph = parseFloat(phMatch[1]);
+        if (tdsMatch) parsed.tds = parseFloat(tdsMatch[1]);
+        if (wlMatch) parsed.waterLevel = parseFloat(wlMatch[1]);
+        if (distMatch) parsed.distance = parseFloat(distMatch[1]);
+      }
     }
   }
 
@@ -91,11 +125,22 @@ export function validateAndSanitizePacket(
     }
   }
 
-  // Extract raw numerical values (validate NaN and Infinity)
-  const rawPh = typeof p.ph === 'number' && Number.isFinite(p.ph) ? p.ph : undefined;
-  const rawTds = typeof p.tds === 'number' && Number.isFinite(p.tds) ? p.tds : undefined;
-  const rawWL = typeof p.waterLevel === 'number' && Number.isFinite(p.waterLevel) ? p.waterLevel : undefined;
-  const rawDist = typeof p.distance === 'number' && Number.isFinite(p.distance) ? p.distance : undefined;
+  // Helper to extract finite numeric values (supports canonical JSON names + common aliases)
+  const extractFiniteNumber = (...keys: string[]): number | undefined => {
+    for (const key of keys) {
+      const val = p[key];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return val;
+      }
+    }
+    return undefined;
+  };
+
+  // Extract raw numerical values (preserve original firmware precision)
+  const rawPh = extractFiniteNumber('ph', 'pH', 'phValue');
+  const rawTds = extractFiniteNumber('tds', 'TDS', 'tdsValue');
+  const rawWL = extractFiniteNumber('waterLevel', 'water_level', 'wl', 'level');
+  const rawDist = extractFiniteNumber('distance', 'dist', 'distanceCm');
 
   // Adapt input calibration: support either legacy DeviceCalibrationConfig or modern SensorCalibrationProfile
   let profile: SensorCalibrationProfile;
@@ -143,9 +188,15 @@ export function validateAndSanitizePacket(
       quality.ph = 'OUT_OF_RANGE';
       return { isValid: false, errorMessage: `Physical pH limit exceeded (${rawPh}). Expected 0.0 - 14.0.` };
     }
-    const calResult = applyPhCalibration(rawPh, profile.ph);
-    sanitizedPh = calResult.calibratedPh;
-    quality.ph = calResult.quality;
+    if (authoritativeSource) {
+      // ESP32 firmware is the authoritative source of truth: preserve exact value without recalibrating
+      sanitizedPh = rawPh;
+      quality.ph = 'VALID';
+    } else {
+      const calResult = applyPhCalibration(rawPh, profile.ph);
+      sanitizedPh = calResult.calibratedPh;
+      quality.ph = calResult.quality;
+    }
   } else {
     quality.ph = 'INVALID';
   }
@@ -157,9 +208,15 @@ export function validateAndSanitizePacket(
       quality.tds = 'OUT_OF_RANGE';
       return { isValid: false, errorMessage: `Physical TDS limit exceeded (${rawTds} PPM). Expected 0 - 5000 PPM.` };
     }
-    const calResult = applyTdsCalibration(rawTds, profile.tds);
-    sanitizedTds = calResult.calibratedTds;
-    quality.tds = calResult.quality;
+    if (authoritativeSource) {
+      // ESP32 firmware is the authoritative source of truth: preserve exact value without recalibrating
+      sanitizedTds = rawTds;
+      quality.tds = 'VALID';
+    } else {
+      const calResult = applyTdsCalibration(rawTds, profile.tds);
+      sanitizedTds = calResult.calibratedTds;
+      quality.tds = calResult.quality;
+    }
   } else {
     quality.tds = 'INVALID';
   }
@@ -168,7 +225,34 @@ export function validateAndSanitizePacket(
   let sanitizedDist: number | undefined = undefined;
   let sanitizedWL: number | undefined = undefined;
 
-  if (rawDist !== undefined) {
+  if (rawWL !== undefined) {
+    // Firmware provided waterLevel directly — treat it as the single source of truth.
+    // Never overwrite it by recalculating from distance in the frontend.
+    if (rawWL < 0 || rawWL > 100) {
+      quality.waterLevel = 'OUT_OF_RANGE';
+      return { isValid: false, errorMessage: `Water level percentage out of range (${rawWL}%). Expected 0 - 100%.` };
+    }
+    sanitizedWL = authoritativeSource ? rawWL : parseFloat(Math.max(0, Math.min(100, rawWL)).toFixed(1));
+    quality.waterLevel = authoritativeSource
+      ? 'VALID'
+      : (profile.ultrasonic.status === 'CALIBRATED' ? 'VALID' : 'UNCALIBRATED');
+
+    if (rawDist !== undefined) {
+      if (rawDist < profile.ultrasonic.minValidDistanceCm || rawDist > profile.ultrasonic.maxValidDistanceCm) {
+        // Keep valid ph/tds/waterLevel intact; flag distance quality only
+        quality.distance = 'OUT_OF_RANGE';
+      } else {
+        sanitizedDist = authoritativeSource ? rawDist : parseFloat(rawDist.toFixed(2));
+        quality.distance = authoritativeSource
+          ? 'VALID'
+          : (profile.ultrasonic.status === 'CALIBRATED' ? 'VALID' : 'UNCALIBRATED');
+      }
+    } else {
+      // Do NOT synthesize a fake distance from waterLevel when firmware did not send one
+      quality.distance = 'INVALID';
+    }
+  } else if (rawDist !== undefined) {
+    // Only distance was supplied by firmware
     if (rawDist < profile.ultrasonic.minValidDistanceCm || rawDist > profile.ultrasonic.maxValidDistanceCm) {
       quality.distance = 'OUT_OF_RANGE';
       quality.waterLevel = 'OUT_OF_RANGE';
@@ -178,27 +262,33 @@ export function validateAndSanitizePacket(
       };
     }
 
-    const distResult = applyUltrasonicDistanceAndWaterLevel(rawDist, profile.ultrasonic);
-    sanitizedDist = distResult.distanceCm;
-    sanitizedWL = distResult.waterLevelPercent;
-    quality.distance = distResult.quality;
-    quality.waterLevel = distResult.quality;
-  } else if (rawWL !== undefined) {
-    // If only waterLevel was supplied
-    if (rawWL < 0 || rawWL > 100) {
-      quality.waterLevel = 'OUT_OF_RANGE';
-      return { isValid: false, errorMessage: `Water level percentage out of range (${rawWL}%). Expected 0 - 100%.` };
+    if (authoritativeSource) {
+      // Without waterLevel from firmware, preserve exact distance and leave waterLevel undefined
+      // rather than guessing with potentially mismatched frontend tank dimensions
+      sanitizedDist = rawDist;
+      quality.distance = 'VALID';
+      quality.waterLevel = 'INVALID';
+    } else {
+      const distResult = applyUltrasonicDistanceAndWaterLevel(rawDist, profile.ultrasonic);
+      sanitizedDist = distResult.distanceCm;
+      sanitizedWL = distResult.waterLevelPercent;
+      quality.distance = distResult.quality;
+      quality.waterLevel = distResult.quality;
     }
-    sanitizedWL = parseFloat(Math.max(0, Math.min(100, rawWL)).toFixed(1));
-    const range = profile.ultrasonic.emptyDistanceCm - profile.ultrasonic.fullDistanceCm;
-    if (range > 0) {
-      sanitizedDist = parseFloat((profile.ultrasonic.emptyDistanceCm - (sanitizedWL / 100.0) * range).toFixed(2));
-    }
-    quality.waterLevel = profile.ultrasonic.status === 'CALIBRATED' ? 'VALID' : 'UNCALIBRATED';
-    quality.distance = quality.waterLevel;
   } else {
     quality.distance = 'INVALID';
     quality.waterLevel = 'INVALID';
+  }
+
+  // Reject empty/non-telemetry JSON objects (e.g. "{}" or boot metadata JSON without sensor fields)
+  if (
+    !isHeartbeat &&
+    sanitizedPh === undefined &&
+    sanitizedTds === undefined &&
+    sanitizedWL === undefined &&
+    sanitizedDist === undefined
+  ) {
+    return { isValid: false, errorMessage: 'No valid sensor fields found in telemetry packet' };
   }
 
   const now = Date.now();

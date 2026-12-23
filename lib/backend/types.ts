@@ -33,7 +33,7 @@ export interface DbTelemetrySnapshot {
   ph: number;
   tds: number;
   waterLevel: number;
-  distance: number;
+  distance?: number;
   rawPh?: number;
   rawTds?: number;
   rawDistance?: number;

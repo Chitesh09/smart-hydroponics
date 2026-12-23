@@ -342,7 +342,7 @@ export default function AnalyticsPage() {
               {latestReading
                 ? (isFarmer
                     ? (latestReading.tds >= 700 && latestReading.tds <= 1400 ? copy.analytics.qualitativeNormal : copy.analytics.qualitativeAttention)
-                    : `${Math.round(latestReading.tds)} PPM`)
+                    : `${Number.isInteger(latestReading.tds) ? latestReading.tds : latestReading.tds.toFixed(1)} PPM`)
                 : '--'}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}>
@@ -387,7 +387,7 @@ export default function AnalyticsPage() {
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
             <span className="font-mono" style={{ fontSize: '22px', fontWeight: 800, color: 'var(--text-primary)' }}>
-              {latestReading ? `${Math.round(latestReading.waterLevel)}%` : '--'}
+              {latestReading ? `${Number.isInteger(latestReading.waterLevel) ? latestReading.waterLevel : latestReading.waterLevel.toFixed(1)}%` : '--'}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}>
               {historicalDeltas.hasSufficientData ? (

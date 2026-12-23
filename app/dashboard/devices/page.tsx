@@ -817,15 +817,15 @@ export default function DeviceManagementPage() {
                 {/* Sensor Blocks */}
                 <rect x="20" y="20" width="160" height="48" rx="6" fill="#0D2420" stroke="#20473F" />
                 <text x="35" y="48" fill="#F1F7F4" fontSize="12" fontWeight="700">pH Electrode Probe</text>
-                <text x="35" y="60" fill="#9DB4AE" fontSize="9">Analog input (Pin 32 / ADC)</text>
+                <text x="35" y="60" fill="#9DB4AE" fontSize="9">Analog input (GPIO 34 / ADC)</text>
 
                 <rect x="20" y="96" width="160" height="48" rx="6" fill="#0D2420" stroke="#20473F" />
                 <text x="35" y="124" fill="#F1F7F4" fontSize="12" fontWeight="700">TDS Conductivity Probe</text>
-                <text x="35" y="136" fill="#9DB4AE" fontSize="9">Analog input (Pin 33 / ADC)</text>
+                <text x="35" y="136" fill="#9DB4AE" fontSize="9">Analog input (GPIO 35 / ADC)</text>
 
                 <rect x="20" y="172" width="160" height="48" rx="6" fill="#0D2420" stroke="#20473F" />
                 <text x="35" y="200" fill="#F1F7F4" fontSize="12" fontWeight="700">HC-SR04 Ultrasonic</text>
-                <text x="35" y="212" fill="#9DB4AE" fontSize="9">Digital (Pins 12 Trig / 13 Echo)</text>
+                <text x="35" y="212" fill="#9DB4AE" fontSize="9">Digital (GPIO 5 Trig / 18 Echo)</text>
 
                 {/* Central ESP32 Controller */}
                 <rect x="320" y="80" width="180" height="80" rx="8" fill="#13332D" stroke="#20B8B0" strokeWidth="1.5" />

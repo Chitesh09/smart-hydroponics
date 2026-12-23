@@ -1070,7 +1070,7 @@ export function deriveFarmerSemanticState({
   language = 'en',
 }: {
   isTelemetryAvailable: boolean;
-  latestReading: { ph: number; tds: number; waterLevel: number; distance: number } | null;
+  latestReading: { ph: number; tds: number; waterLevel: number; distance?: number } | null;
   environmentalAssessment: EnvironmentalAssessment;
   multimodalAssessment: MultimodalHealthAssessment;
   latestDetection?: unknown;

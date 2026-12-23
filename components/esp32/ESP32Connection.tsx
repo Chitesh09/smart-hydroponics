@@ -91,11 +91,14 @@ export default function ESP32Connection() {
 
   // Sensor Channel Values
   const phVal = latestReading?.ph;
-  const rawPhVal = latestReading?.rawPh;
   const tdsVal = latestReading?.tds;
-  const rawTdsVal = latestReading?.rawTds;
   const wlVal = latestReading?.waterLevel;
   const distVal = latestReading?.distance;
+
+  const formatMetric = (val: number | undefined, maxDecimals: number): string => {
+    if (val === undefined || !Number.isFinite(val)) return '--';
+    return Number.isInteger(val) ? String(val) : val.toFixed(maxDecimals);
+  };
 
   return (
     <div className={styles.stationCard}>
@@ -233,13 +236,13 @@ export default function ESP32Connection() {
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
               <span className={styles.channelName}>pH Acidity Sensor</span>
-              <span className={styles.channelDesc}>Analog ADC GPIO 32 · Glass Electrode</span>
+              <span className={styles.channelDesc}>Analog ADC GPIO 34 · Glass Electrode</span>
             </div>
             <div className={styles.channelStatus}>
               {isConnected ? (
                 hasValidRealData && phVal !== undefined ? (
                   <span className={styles.channelBadgeLive}>
-                    {phVal.toFixed(2)} pH {rawPhVal !== undefined ? `(Raw: ${rawPhVal.toFixed(2)}V)` : ''} · LIVE ESP32
+                    {phVal.toFixed(2)} pH · LIVE ESP32
                   </span>
                 ) : (
                   <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
@@ -248,7 +251,7 @@ export default function ESP32Connection() {
                 )
               ) : mode === 'simulation' ? (
                 <span className={styles.channelBadgeSim}>
-                  {phVal !== undefined ? `${phVal.toFixed(2)} pH` : '6.05 pH'} · SIMULATED
+                  {phVal !== undefined ? `${phVal.toFixed(2)} pH` : '--'} · SIMULATED
                 </span>
               ) : (
                 <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
@@ -262,13 +265,13 @@ export default function ESP32Connection() {
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
               <span className={styles.channelName}>TDS Mineral Concentration</span>
-              <span className={styles.channelDesc}>Analog ADC GPIO 33 · Electrical Conductivity</span>
+              <span className={styles.channelDesc}>Analog ADC GPIO 35 · Electrical Conductivity</span>
             </div>
             <div className={styles.channelStatus}>
               {isConnected ? (
                 hasValidRealData && tdsVal !== undefined ? (
                   <span className={styles.channelBadgeLive}>
-                    {Math.round(tdsVal)} PPM {rawTdsVal !== undefined ? `(Raw: ${rawTdsVal.toFixed(2)}V)` : ''} · LIVE ESP32
+                    {formatMetric(tdsVal, 1)} PPM · LIVE ESP32
                   </span>
                 ) : (
                   <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
@@ -277,7 +280,7 @@ export default function ESP32Connection() {
                 )
               ) : mode === 'simulation' ? (
                 <span className={styles.channelBadgeSim}>
-                  {tdsVal !== undefined ? `${Math.round(tdsVal)} PPM` : '980 PPM'} · SIMULATED
+                  {tdsVal !== undefined ? `${formatMetric(tdsVal, 1)} PPM` : '--'} · SIMULATED
                 </span>
               ) : (
                 <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
@@ -291,13 +294,13 @@ export default function ESP32Connection() {
           <div className={styles.channelRow}>
             <div className={styles.channelMeta}>
               <span className={styles.channelName}>Water Level & Ultrasonic Air Gap</span>
-              <span className={styles.channelDesc}>HC-SR04 TRIG: GPIO 12 · ECHO: GPIO 13</span>
+              <span className={styles.channelDesc}>HC-SR04 TRIG: GPIO 5 · ECHO: GPIO 18</span>
             </div>
             <div className={styles.channelStatus}>
               {isConnected ? (
                 hasValidRealData && wlVal !== undefined ? (
                   <span className={styles.channelBadgeLive}>
-                    {Math.round(wlVal)}% ({distVal?.toFixed(1) ?? '--'} cm) · LIVE ESP32
+                    {formatMetric(wlVal, 1)}%{distVal !== undefined && Number.isFinite(distVal) ? ` (${distVal.toFixed(1)} cm)` : ''} · LIVE ESP32
                   </span>
                 ) : (
                   <span className={styles.channelBadgeSim} style={{ color: 'var(--color-warning)' }}>
@@ -306,7 +309,7 @@ export default function ESP32Connection() {
                 )
               ) : mode === 'simulation' ? (
                 <span className={styles.channelBadgeSim}>
-                  {wlVal !== undefined ? `${Math.round(wlVal)}%` : '82%'} ({distVal?.toFixed(1) ?? '21.0'} cm) · SIMULATED
+                  {wlVal !== undefined ? `${formatMetric(wlVal, 1)}%` : '--'}{distVal !== undefined && Number.isFinite(distVal) ? ` (${distVal.toFixed(1)} cm)` : ''} · SIMULATED
                 </span>
               ) : (
                 <span className={styles.channelBadgeSim} style={{ color: 'var(--text-muted)' }}>
